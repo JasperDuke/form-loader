@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { cancelJob, deleteJob, downloadUrl } from "@/lib/api";
+import { cancelJob, deleteJob, deleteJobFiles, downloadUrl } from "@/lib/api";
 import {
   formatBytes,
   formatWhen,
@@ -31,6 +31,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
   const [preview, setPreview] = useState<FileRecord | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deletingFiles, setDeletingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,6 +58,27 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
       setError(err instanceof Error ? err.message : "Cancel failed.");
     } finally {
       setCancelling(false);
+    }
+  }
+
+  async function onDeleteFiles() {
+    const count = totals.files;
+    const label = count === 1 ? "1 uploaded file" : `${count} uploaded files`;
+    if (
+      !window.confirm(
+        `Delete ${label} from the server for this submission? History will stay.`
+      )
+    ) {
+      return;
+    }
+    setDeletingFiles(true);
+    setError(null);
+    try {
+      onUpdated(await deleteJobFiles(job._id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete files.");
+    } finally {
+      setDeletingFiles(false);
     }
   }
 
@@ -108,14 +130,26 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                 {cancelling ? "Cancelling" : "Cancel remaining"}
               </button>
             ) : (
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={onDelete}
-                className="rounded-md border border-line px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-muted hover:border-ink hover:text-ink disabled:opacity-50"
-              >
-                {deleting ? "Deleting" : "Delete history"}
-              </button>
+              <>
+                {!job.filesDeleted ? (
+                  <button
+                    type="button"
+                    disabled={deleting || deletingFiles}
+                    onClick={onDeleteFiles}
+                    className="rounded-md border border-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] hover:bg-ink hover:text-paper disabled:opacity-50"
+                  >
+                    {deletingFiles ? "Deleting files" : "Delete files"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={deleting || deletingFiles}
+                  onClick={onDelete}
+                  className="rounded-md border border-line px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-muted hover:border-ink hover:text-ink disabled:opacity-50"
+                >
+                  {deleting ? "Deleting" : "Delete history"}
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -143,7 +177,11 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
         </p>
         {job.filesDeleted ? (
           <p className="mt-1 text-xs text-muted">
-            Uploaded files were removed after every destination finished. History is kept.
+            Uploaded files were removed from the server. This submission history is kept.
+          </p>
+        ) : jobComplete ? (
+          <p className="mt-1 text-xs text-muted">
+            Uploaded files are kept on the server until you delete them.
           </p>
         ) : null}
         {error ? <p className="mt-2 text-sm">{error}</p> : null}

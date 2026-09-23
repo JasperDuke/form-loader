@@ -90,6 +90,16 @@ export async function deleteJob(id: string) {
   if (!response.ok) throw new Error(await readError(response));
 }
 
+export async function deleteJobFiles(id: string) {
+  const response = await fetch(`${apiBase()}/api/jobs/${id}/delete-files`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  const body = (await response.json()) as { job: JobRecord };
+  return body.job;
+}
+
 export function downloadUrl(fileId: string) {
   return authorizedDownloadUrl(fileId);
 }

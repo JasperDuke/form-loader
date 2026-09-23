@@ -163,6 +163,37 @@ export function jobsRouter() {
     res.json({ job });
   });
 
+  router.post("/jobs/:id/delete-files", async (req, res) => {
+    try {
+      const job = await JobModel.findById(req.params.id).select("status files filesDeleted");
+      if (!job) {
+        res.status(404).json({ error: "Job not found." });
+        return;
+      }
+
+      if (["queued", "sending", "waiting"].includes(job.status)) {
+        res.status(409).json({
+          error: "Finish or cancel the dispatch before deleting uploaded files.",
+        });
+        return;
+      }
+
+      if (!job.filesDeleted) {
+        await removeStoredFiles(job.files);
+        job.filesDeleted = true;
+        await job.save();
+        emitJob(job._id).catch(() => {});
+      }
+
+      const populated = await JobModel.findById(job._id)
+        .select("-atenxionToken -servers.atenxionToken")
+        .populate(JOB_POPULATE_PATHS);
+      res.json({ job: populated });
+    } catch (error) {
+      res.status(500).json({ error: error.message || "Could not delete files." });
+    }
+  });
+
   router.delete("/jobs/:id", async (req, res) => {
     const job = await JobModel.findById(req.params.id).select("status files");
     if (!job) {

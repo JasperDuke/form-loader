@@ -1,7 +1,6 @@
 import { JobModel } from "../models/Job.js";
 import { triggerAgent } from "./atenxion.js";
 import { emitJob } from "./live.js";
-import { removeStoredFiles } from "./storage.js";
 import {
   countRunningWorkflowsForAgents,
   listRunningWorkflowIds,
@@ -33,18 +32,6 @@ export async function resumePendingJobs() {
     enqueueJob(job._id);
   }
 
-  const leftover = await JobModel.find({
-    filesDeleted: { $ne: true },
-    status: { $in: ["completed", "failed", "partial", "cancelled"] },
-  }).select("files servers batches status");
-
-  for (const job of leftover) {
-    if (!allProcessed(job)) continue;
-    await removeStoredFiles(job.files);
-    job.filesDeleted = true;
-    await job.save();
-    await emitJob(job._id);
-  }
 }
 
 export function withJobLock(jobId, fn) {
@@ -96,19 +83,6 @@ function allItemsTerminal(job) {
   const batches = job.batches || [];
   return (
     batches.length > 0 && batches.every((batch) => isTerminalItem(batch.status))
-  );
-}
-
-function allProcessed(job) {
-  if (job.servers?.length) {
-    return job.servers.every((server) =>
-      (server.items || []).every((item) => item.status === "sent" || item.status === "failed")
-    );
-  }
-  const batches = job.batches || [];
-  return (
-    batches.length > 0 &&
-    batches.every((batch) => batch.status === "sent" || batch.status === "failed")
   );
 }
 
@@ -362,12 +336,6 @@ async function processJob(jobId) {
     if (!job) return false;
 
     if (["completed", "cancelled", "failed", "partial"].includes(job.status)) {
-      if (!job.filesDeleted && allProcessed(job)) {
-        await removeStoredFiles(job.files.map((file) => file._id || file));
-        job.filesDeleted = true;
-        await job.save();
-        await emitJob(job._id);
-      }
       return false;
     }
 
@@ -416,10 +384,6 @@ async function processJob(jobId) {
     job.status = jobStatusFromServers(job);
     if (allItemsTerminal(job)) {
       job.completedAt = job.completedAt || new Date();
-      if (!job.filesDeleted && allProcessed(job)) {
-        await removeStoredFiles(job.files.map((file) => file._id || file));
-        job.filesDeleted = true;
-      }
     }
     await job.save();
     await emitJob(job._id);
