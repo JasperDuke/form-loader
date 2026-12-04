@@ -21,6 +21,8 @@ const payloadPairSchema = new mongoose.Schema(
 const configSchema = new mongoose.Schema(
   {
     _id: { type: String, default: "primary" },
+    name: { type: String, default: "Default" },
+    description: { type: String, default: "" },
     servers: { type: [serverConfigSchema], default: [] },
     atenxionUrl: { type: String, default: "" },
     temporalUrl: { type: String, default: "" },

@@ -17,7 +17,7 @@ export const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 export function createEventId() {
-  return `event_${crypto.randomBytes(6).toString("hex")}`;
+  return `event_${crypto.randomBytes(16).toString("hex")}`;
 }
 
 export function createDocId() {
@@ -44,18 +44,23 @@ export function sanitizeStoredStem(originalName) {
     .replace(/^-+|-+$/g, "");
 
   if (!stem) stem = "file";
-  if (stem.length > MAX_STORED_STEM_LENGTH) {
-    stem = stem.slice(0, MAX_STORED_STEM_LENGTH).replace(/-+$/g, "");
+  if (Buffer.byteLength(stem, "utf8") > MAX_STORED_STEM_LENGTH) {
+    let prefix = "";
+    for (const character of stem) {
+      if (Buffer.byteLength(prefix + character, "utf8") > MAX_STORED_STEM_LENGTH) break;
+      prefix += character;
+    }
+    stem = prefix.replace(/-+$/g, "");
   }
   if (!stem) stem = "file";
   return stem;
 }
 
 /** Disk name and public URL segment: `{original}-{timestamp}.ext` */
-export function createStoredName(originalName) {
+export function createStoredName(originalName, timestamp = Date.now()) {
   const ext = path.extname(originalName).toLowerCase();
   const stem = sanitizeStoredStem(originalName);
-  return `${stem}-${Date.now()}${ext}`;
+  return `${stem}-${timestamp}${ext}`;
 }
 
 export function normalizeUrl(url) {
@@ -72,7 +77,7 @@ export function isAllowedFile(originalName, mimeType) {
 }
 
 export function publicFileUrl(origin, storedName) {
-  return `${normalizeUrl(origin)}/files/${encodeURIComponent(storedName)}`;
+  return `${normalizeUrl(origin)}/files/${storedName.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 export function sleep(ms) {
@@ -85,6 +90,7 @@ export function extractWorkflowIds(body) {
     sources.push(body.data, body.result, body.payload, body.workflow);
   }
 
+  let workflowOnly = "";
   for (const source of sources) {
     if (!source || typeof source !== "object") continue;
     const workflowId =
@@ -93,7 +99,8 @@ export function extractWorkflowIds(body) {
     if (workflowId && runId) {
       return { workflowId: String(workflowId), runId: String(runId) };
     }
+    if (workflowId && !workflowOnly) workflowOnly = String(workflowId);
   }
 
-  return { workflowId: "", runId: "" };
+  return { workflowId: workflowOnly, runId: "" };
 }

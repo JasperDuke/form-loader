@@ -1,34 +1,54 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { getAuthToken } from "@/lib/auth";
+import { request, type Account } from "@/lib/workspace";
 
-type Props = {
-  children: React.ReactNode;
-};
-
-export function AuthGate({ children }: Props) {
+const Identity = createContext<Account | null>(null);
+export function useAccount() {
+  const user = useContext(Identity);
+  if (!user) throw new Error("Sign in required.");
+  return user;
+}
+export function AuthGate({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const pathname = usePathname();
-  const [ready, setReady] = useState(false);
-
+  const [user, setUser] = useState<Account | null>(null);
+  const [error, setError] = useState("");
   useEffect(() => {
-    const token = getAuthToken();
-    if (!token) {
+    let active = true;
+    if (!getAuthToken()) {
       router.replace("/login");
       return;
     }
-    setReady(true);
-  }, [pathname, router]);
-
-  if (!ready) {
+    request<{ user: Account }>("/auth/me")
+      .then(({ user }) => {
+        if (active) setUser(user);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    const sync = (event: StorageEvent) => {
+      if (event.key === "ram_auth_token") window.location.reload();
+    };
+    window.addEventListener("storage", sync);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", sync);
+    };
+  }, [router]);
+  if (!user)
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-muted">
-        Loading…
-      </div>
+      <main className="auth-center">
+        <div>
+          {error || "Opening your workspace…"}{" "}
+          {error && (
+            <button className="action" onClick={() => location.reload()}>
+              Retry
+            </button>
+          )}
+        </div>
+      </main>
     );
-  }
-
-  return <>{children}</>;
+  return <Identity.Provider value={user}>{children}</Identity.Provider>;
 }

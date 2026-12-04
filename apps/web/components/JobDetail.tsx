@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { cancelJob, deleteJob, deleteJobFiles, downloadUrl } from "@/lib/api";
+import { cancelJob, deleteJob, deleteJobFiles } from "@/lib/api";
 import {
   formatBytes,
   formatWhen,
@@ -16,6 +16,7 @@ import {
   type FileRecord,
   type JobRecord,
 } from "@/lib/types";
+import { DownloadButton } from "./DownloadButton";
 import { FilePreview } from "./FilePreview";
 
 type Props = {
@@ -111,6 +112,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
         <div className="mt-3 flex items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="truncate font-mono text-sm">{job.eventId}</p>
+            <p className="mt-1 text-sm text-muted">{job.panelName} · {job.ownerEmail}</p>
             <p className="mt-1 text-sm text-muted">
               {totals.files === 1 ? "1 file" : `${totals.files} files`} ·{" "}
               {servers.length === 1
@@ -162,7 +164,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
           {jobComplete ? (
             <>
               {" "}
-              · {totals.done}/{totals.total} done
+              · {totals.done}/{totals.total} sent
               {totals.failed ? ` · ${totals.failed} failed` : ""}
             </>
           ) : (
@@ -212,7 +214,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
               <p className="mt-1 truncate text-sm">{hostOf(server.atenxionUrl)}</p>
               <p className="mt-1 text-[11px] uppercase tracking-[0.14em]">
                 {jobComplete
-                  ? `${counts.done}/${counts.total} done`
+                  ? `${counts.done}/${counts.total} sent`
                   : `${counts.processing} processing · ${counts.waiting} waiting`}
               </p>
             </button>
@@ -228,7 +230,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
               <span>{statusLabel(selected.status)}</span>
               {jobComplete ? (
                 <>
-                  <span>{selectedCounts.done} done</span>
+                  <span>{selectedCounts.done} sent</span>
                   {selectedCounts.failed ? (
                     <span>{selectedCounts.failed} failed</span>
                   ) : null}
@@ -243,12 +245,16 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                 </>
               )}
             </div>
+            {selected.error && (
+              <p className="notice" role="status">
+                {selected.error} The destination will retry its Temporal check.
+              </p>
+            )}
             <ul className="divide-y divide-line rounded-md border border-line">
               {selected.items.map((item) => (
                 <ItemRow
                   key={item._id}
                   item={item}
-                  jobComplete={jobComplete}
                   filesRemoved={Boolean(job.filesDeleted)}
                   onPreview={(file) => setPreview(file)}
                 />
@@ -267,12 +273,10 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
 
 function ItemRow({
   item,
-  jobComplete,
   filesRemoved,
   onPreview,
 }: {
   item: DispatchItem;
-  jobComplete: boolean;
   filesRemoved: boolean;
   onPreview: (file: FileRecord) => void;
 }) {
@@ -303,7 +307,7 @@ function ItemRow({
               live ? "pulse-dot" : ""
             } ${item.status === "cancelled" ? "line-through text-muted" : ""}`}
           >
-            {itemStatusLabel(item.status, jobComplete)}
+            {itemStatusLabel(item)}
           </span>
           {file && !gone ? (
             <>
@@ -314,12 +318,7 @@ function ItemRow({
               >
                 Preview
               </button>
-              <a
-                href={downloadUrl(file._id)}
-                className="text-xs uppercase tracking-[0.14em] underline underline-offset-4"
-              >
-                Download
-              </a>
+              <DownloadButton file={file}/>
             </>
           ) : gone ? (
             <span className="text-xs text-muted">Removed</span>

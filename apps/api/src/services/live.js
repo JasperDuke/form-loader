@@ -1,53 +1,59 @@
 import { WebSocketServer } from "ws";
 import { JobModel } from "../models/Job.js";
-import { verifyAuthHeader } from "../middleware/auth.js";
+import { sessionUser } from "../middleware/auth.js";
 
-const JOB_POPULATE = [
+export const JOB_POPULATE_PATHS = [
   { path: "files" },
   { path: "servers.items.file" },
   { path: "batches.files" },
 ];
+let wss;
 
-let wss = null;
-
-export function attachLive(httpServer) {
-  wss = new WebSocketServer({ server: httpServer, path: "/ws" });
-  wss.on("connection", (socket, request) => {
-    const url = new URL(request.url || "", "http://localhost");
-    const token = url.searchParams.get("token") || "";
-    const header = request.headers.authorization || token;
-    if (!verifyAuthHeader(header)) {
-      socket.close(4401, "Unauthorized");
-      return;
+export function attachLive(server) {
+  wss = new WebSocketServer({ server, path: "/ws" });
+  wss.on("connection", async (socket, request) => {
+    try {
+      const [protocol, token] = String(request.headers["sec-websocket-protocol"] || "")
+        .split(",")
+        .map((value) => value.trim());
+      if (protocol !== "ram-live") return socket.close(4401, "Unauthorized");
+      const user = await sessionUser(token);
+      if (!user) return socket.close(4401, "Unauthorized");
+      socket.sessionToken = token;
+      socket.ownerId = String(user._id);
+      socket.isAdmin = user.role === "admin";
+      if (socket.readyState === 1) socket.send(JSON.stringify({ type: "hello" }));
+    } catch {
+      socket.close(1011);
     }
-    socket.send(JSON.stringify({ type: "hello" }));
   });
   const timer = setInterval(() => {
-    wss.clients.forEach((client) => {
-      if (client.readyState === 1) client.ping();
-    });
+    for (const socket of wss.clients) if (socket.readyState === 1) socket.ping();
   }, 25000);
   wss.on("close", () => clearInterval(timer));
 }
 
-export async function emitJob(jobId) {
+async function broadcast(ownerId, event) {
   if (!wss) return;
+  await Promise.all(
+    Array.from(wss.clients, async (socket) => {
+      if (!socket.sessionToken || (!socket.isAdmin && socket.ownerId !== String(ownerId))) return;
+      const user = await sessionUser(socket.sessionToken);
+      if (!user) return socket.close(4401, "Session ended");
+      if (user.role !== "admin" && String(user._id) !== String(ownerId)) return;
+      if (socket.readyState === 1) socket.send(JSON.stringify(event));
+    })
+  );
+}
+
+export async function emitJob(jobId) {
+  if (!wss?.clients.size) return;
   const job = await JobModel.findById(jobId)
     .select("-atenxionToken -servers.atenxionToken")
-    .populate(JOB_POPULATE);
-  if (!job) return;
-  const payload = JSON.stringify({ type: "job", job });
-  wss.clients.forEach((client) => {
-    if (client.readyState === 1) client.send(payload);
-  });
+    .populate(JOB_POPULATE_PATHS);
+  if (job) await broadcast(job.ownerId, { type: "job", job });
 }
 
-export function emitJobDeleted(jobId) {
-  if (!wss) return;
-  const payload = JSON.stringify({ type: "job-deleted", id: String(jobId) });
-  wss.clients.forEach((client) => {
-    if (client.readyState === 1) client.send(payload);
-  });
+export function emitJobDeleted(jobId, ownerId) {
+  return broadcast(ownerId, { type: "job-deleted", id: String(jobId) });
 }
-
-export const JOB_POPULATE_PATHS = JOB_POPULATE;

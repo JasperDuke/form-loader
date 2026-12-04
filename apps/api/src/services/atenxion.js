@@ -1,8 +1,19 @@
 import { extractWorkflowIds, normalizeUrl } from "../utils.js";
 
+export const reservedPayloadKeys = new Set([
+  "event_id",
+  "attachments",
+  "file_urls",
+  "Doc_ID",
+  "jobDescription", // Block the retired field in saved extra payloads.
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 function applyAdditionalPayload(payload, pairs) {
   for (const pair of pairs || []) {
-    payload[pair.key] = pair.value;
+    if (!reservedPayloadKeys.has(pair.key) && pair.key) payload[pair.key] = pair.value;
   }
 }
 
@@ -10,7 +21,6 @@ export async function triggerAgent({
   atenxionUrl,
   atenxionToken,
   eventId,
-  jobDescription,
   attachments,
   docId,
   additionalPayload,
@@ -18,7 +28,6 @@ export async function triggerAgent({
   const url = `${normalizeUrl(atenxionUrl)}/api/trigger/agent-trigger`;
   const payload = {
     event_id: eventId,
-    jobDescription: jobDescription || "",
     attachments,
     file_urls: attachments,
   };
@@ -29,6 +38,7 @@ export async function triggerAgent({
 
   const response = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(30000),
     headers: {
       Authorization: atenxionToken,
       "Content-Type": "application/json",
@@ -47,7 +57,7 @@ export async function triggerAgent({
   const { workflowId, runId } = extractWorkflowIds(body);
 
   return {
-    ok: response.ok,
+    ok: response.ok && body?.success !== false,
     status: response.status,
     body,
     workflowId,

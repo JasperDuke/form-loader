@@ -1,4 +1,4 @@
-import { authHeaders, clearAuthToken, getAuthToken } from "./auth";
+import { authHeaders, clearAuthToken } from "./auth";
 import { apiBase, type FileRecord, type JobRecord } from "./types";
 
 async function readError(response: Response) {
@@ -17,17 +17,10 @@ async function readError(response: Response) {
   }
 }
 
-function authorizedDownloadUrl(fileId: string) {
-  const token = getAuthToken();
-  const url = `${apiBase()}/api/files/${fileId}/download`;
-  if (!token) return url;
-  return `${url}?token=${encodeURIComponent(token)}`;
-}
-
-export async function uploadFiles(files: File[]) {
+export async function uploadFiles(files: File[], panelId: string) {
   const form = new FormData();
   files.forEach((file) => form.append("files", file));
-  const response = await fetch(`${apiBase()}/api/upload`, {
+  const response = await fetch(`${apiBase()}/api/upload?panelId=${encodeURIComponent(panelId)}`, {
     method: "POST",
     headers: authHeaders(),
     body: form,
@@ -41,8 +34,8 @@ export async function uploadFiles(files: File[]) {
 }
 
 export async function startAnalyze(payload: {
+  panelId: string;
   fileIds: string[];
-  jobDescription: string;
 }) {
   const response = await fetch(`${apiBase()}/api/analyze`, {
     method: "POST",
@@ -54,13 +47,13 @@ export async function startAnalyze(payload: {
   return body.job;
 }
 
-export async function fetchJobs() {
-  const response = await fetch(`${apiBase()}/api/jobs`, {
+export async function fetchJobs(q: string, panel: string, page: number) {
+  const params = new URLSearchParams({ q, panel, page: String(page), limit: "25" });
+  const response = await fetch(`${apiBase()}/api/jobs?${params}`, {
     headers: authHeaders(),
   });
   if (!response.ok) throw new Error(await readError(response));
-  const body = (await response.json()) as { jobs: JobRecord[] };
-  return body.jobs;
+  return (await response.json()) as { jobs: JobRecord[]; page: number; pages: number; total: number; all: number; active: number };
 }
 
 export async function fetchJob(id: string) {
@@ -100,6 +93,13 @@ export async function deleteJobFiles(id: string) {
   return body.job;
 }
 
-export function downloadUrl(fileId: string) {
-  return authorizedDownloadUrl(fileId);
+export async function downloadFile(file: FileRecord) {
+  const res = await fetch(apiBase() + "/api/files/" + file._id + "/download", { headers: authHeaders() });
+  if (!res.ok) throw new Error(await readError(res));
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.originalName;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

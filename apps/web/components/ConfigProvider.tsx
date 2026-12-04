@@ -1,75 +1,100 @@
 "use client";
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
-import { EMPTY_CONFIG, loadConfig, saveAdditionalPayload, saveConfig } from "@/lib/config";
+import { createContext, useContext, useEffect, useState } from "react";
+import { loadConfig, saveAdditionalPayload, saveConfig } from "@/lib/config";
 import type { AppConfig, PayloadPair } from "@/lib/types";
+import type { Panel } from "@/lib/workspace";
+import { ConfigModal } from "./ConfigModal";
+import { AdditionalPayloadModal } from "./AdditionalPayloadModal";
 
-type ConfigContextValue = {
+type Context = {
+  name: string;
   config: AppConfig;
-  loading: boolean;
   open: boolean;
-  setOpen: (open: boolean) => void;
   payloadOpen: boolean;
+  setOpen: (open: boolean) => void;
   setPayloadOpen: (open: boolean) => void;
-  persist: (next: AppConfig) => Promise<void>;
+  persist: (config: AppConfig) => Promise<void>;
   persistPayload: (pairs: PayloadPair[]) => Promise<void>;
 };
-
-const ConfigContext = createContext<ConfigContextValue | null>(null);
-
-export function ConfigProvider({ children }: { children: ReactNode }) {
-  const [config, setConfig] = useState<AppConfig>(EMPTY_CONFIG);
-  const [loading, setLoading] = useState(true);
-  const [open, setOpen] = useState(false);
-  const [payloadOpen, setPayloadOpen] = useState(false);
-
-  useEffect(() => {
-    loadConfig()
-      .then(setConfig)
-      .finally(() => setLoading(false));
-  }, []);
-
-  const persist = useCallback(async (next: AppConfig) => {
-    const saved = await saveConfig(next);
-    setConfig(saved);
-    setOpen(false);
-  }, []);
-
-  const persistPayload = useCallback(async (pairs: PayloadPair[]) => {
-    const saved = await saveAdditionalPayload(pairs);
-    setConfig(saved);
-    setPayloadOpen(false);
-  }, []);
-
-  const value = useMemo(
-    () => ({
-      config,
-      loading,
-      open,
-      setOpen,
-      payloadOpen,
-      setPayloadOpen,
-      persist,
-      persistPayload,
-    }),
-    [config, loading, open, payloadOpen, persist, persistPayload]
-  );
-
-  return (
-    <ConfigContext.Provider value={value}>{children}</ConfigContext.Provider>
-  );
-}
-
+const ConfigContext = createContext<Context | null>(null);
 export function useConfig() {
   const ctx = useContext(ConfigContext);
-  if (!ctx) throw new Error("useConfig must be used within ConfigProvider");
+  if (!ctx) throw new Error("Select a panel first.");
   return ctx;
+}
+export function PanelSettings({ panel, onSaved }: { panel: Panel; onSaved: () => Promise<void> }) {
+  const [mode, setMode] = useState<"config" | "payload" | null>(null);
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    if (mode) {
+      loadConfig(panel.id)
+        .then((c) => {
+          if (active) setConfig(c);
+        })
+        .catch((e) => {
+          if (active) {
+            setError(e.message);
+            setMode(null);
+          }
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [mode, panel.id]);
+  function close() {
+    setMode(null);
+    setConfig(null);
+  }
+  return (
+    <div className="panel-settings">
+      <button
+        className="secondary"
+        onClick={() => {
+          setError("");
+          setMode("config");
+        }}
+      >
+        Destinations
+      </button>
+      <button
+        className="secondary"
+        onClick={() => {
+          setError("");
+          setMode("payload");
+        }}
+      >
+        Extra payload
+      </button>
+      {mode && !config && <small role="status">Loading settings…</small>}
+      {error && <span role="alert">{error}</span>}
+      {mode && config && (
+        <ConfigContext.Provider
+          value={{
+            name: panel.name,
+            config,
+            open: mode === "config",
+            payloadOpen: mode === "payload",
+            setOpen: close,
+            setPayloadOpen: close,
+            persist: async (next) => {
+              await saveConfig(next, panel.id);
+              await onSaved();
+              close();
+            },
+            persistPayload: async (pairs) => {
+              await saveAdditionalPayload(pairs, panel.id);
+              close();
+            },
+          }}
+        >
+          <ConfigModal />
+          <AdditionalPayloadModal />
+        </ConfigContext.Provider>
+      )}
+    </div>
+  );
 }

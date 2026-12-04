@@ -1,16 +1,11 @@
 import express from "express";
-import { ConfigModel } from "../models/Config.js";
+import { loadPanel } from "./panels.js";
+import { ownerScope } from "../middleware/auth.js";
 import { FileModel } from "../models/File.js";
 import { JobModel } from "../models/Job.js";
 import { enqueueJob, withJobLock } from "../services/queue.js";
 import { removeStoredFiles } from "../services/storage.js";
 import { emitJob, emitJobDeleted, JOB_POPULATE_PATHS } from "../services/live.js";
-import {
-  normalizeAdditionalPayload,
-  normalizeAgentIds,
-  normalizePollWaitSeconds,
-  normalizeServers,
-} from "./config.js";
 import {
   createDocId,
   createEventId,
@@ -20,46 +15,19 @@ import {
 export function jobsRouter() {
   const router = express.Router();
 
-  router.post("/analyze", async (req, res) => {
+  router.post("/analyze", loadPanel({ forSubmission: true }), async (req, res) => {
     try {
-      const { fileIds, jobDescription = "" } = req.body || {};
-      const savedConfig = await ConfigModel.findById("primary").lean();
-      const destinations = normalizeServers(savedConfig).filter(
-        (server) => server.atenxionUrl && server.temporalUrl && server.atenxionToken
-      );
+      const { fileIds } = req.body || {};
+      const {
+        servers: destinations,
+        maxConcurrent,
+        includeDocId,
+        additionalPayload,
+        pollWaitSeconds,
+      } = req.dispatchSettings;
       const ids = Array.isArray(fileIds)
         ? fileIds.map(String).filter((id) => id && id !== "undefined")
         : [];
-      const maxConcurrent = Number(
-        savedConfig?.maxConcurrent || savedConfig?.batchSize
-      );
-      const includeDocId = Boolean(savedConfig?.includeDocId);
-      const additionalPayload = normalizeAdditionalPayload(
-        savedConfig?.additionalPayload
-      );
-      const pollWaitSeconds = normalizePollWaitSeconds(
-        savedConfig?.pollWaitSeconds
-      );
-
-      if (!destinations.length) {
-        res.status(400).json({
-          error:
-            "Please configure at least one Atenxion URL, Temporal URL, and token first.",
-        });
-        return;
-      }
-
-      const missingAgents = destinations.find(
-        (server) => !normalizeAgentIds(server.agentIds).length
-      );
-      if (missingAgents) {
-        res.status(400).json({
-          error:
-            "Each destination needs at least one Agent ID for Temporal concurrency.",
-        });
-        return;
-      }
-
       if (!ids.length) {
         res.status(400).json({ error: "No files to send." });
         return;
@@ -68,18 +36,7 @@ export function jobsRouter() {
         res.status(400).json({ error: "Maximum 500 files." });
         return;
       }
-      if (
-        !Number.isInteger(maxConcurrent) ||
-        maxConcurrent < 1 ||
-        maxConcurrent > MAX_FILES
-      ) {
-        res.status(400).json({
-          error: "Max concurrent APIs must be between 1 and 500.",
-        });
-        return;
-      }
-
-      const files = await FileModel.find({ _id: { $in: ids } });
+      const files = await FileModel.find({ _id: { $in: ids }, ownerId: req.user._id, panelId: req.panel._id, removedAt: null });
       if (files.length !== ids.length) {
         res.status(400).json({ error: "One or more files were not found." });
         return;
@@ -97,7 +54,7 @@ export function jobsRouter() {
         atenxionUrl: destination.atenxionUrl,
         temporalUrl: destination.temporalUrl,
         atenxionToken: destination.atenxionToken,
-        agentIds: normalizeAgentIds(destination.agentIds),
+        agentIds: destination.agentIds,
         status: "queued",
         items: ordered.map((file, index) => ({
           index: index + 1,
@@ -109,8 +66,9 @@ export function jobsRouter() {
       }));
 
       const job = await JobModel.create({
+        ownerId: req.user._id, ownerEmail: req.user.email,
+        panelId: req.panel._id, panelName: req.panel.name,
         eventId: createEventId(),
-        jobDescription: String(jobDescription || ""),
         atenxionUrl: destinations[0].atenxionUrl,
         temporalUrl: destinations[0].temporalUrl,
         atenxionToken: destinations[0].atenxionToken,
@@ -121,6 +79,7 @@ export function jobsRouter() {
         pollWaitSeconds,
         waitTime: 0,
         status: "queued",
+        dispatchFiles: ordered.map((file) => file._id),
         files: ordered.map((file) => file._id),
         servers,
         batches: [],
@@ -135,6 +94,11 @@ export function jobsRouter() {
       emitJob(job._id).catch(() => {});
       res.status(201).json({ job: created });
     } catch (error) {
+      if (error.code === 11000 && error.keyPattern?.dispatchFiles) {
+        const job = await JobModel.findOne({ ownerId: req.user._id, panelId: req.panel._id, files: req.body.fileIds }).populate(JOB_POPULATE_PATHS);
+        if (job) return res.json({ job });
+        return res.status(409).json({ error: "One or more files are already part of another submission." });
+      }
       if (error?.name === "CastError") {
         res.status(400).json({ error: "One or more files were not found." });
         return;
@@ -143,17 +107,33 @@ export function jobsRouter() {
     }
   });
 
-  router.get("/jobs", async (_req, res) => {
-    const jobs = await JobModel.find()
-      .select("-atenxionToken -servers.atenxionToken")
+  router.get("/jobs", async (req, res) => {
+    const scope = ownerScope(req.user);
+    const filter = { ...scope };
+    if (req.query.panel) filter.panelId = String(req.query.panel);
+    const search = String(req.query.q || "").trim().slice(0, 160);
+    if (search) {
+      const text = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      const files = await FileModel.distinct("_id", { ...filter, originalName: text });
+      filter.$or = [{ eventId: text }, { ownerEmail: text }, { panelName: text }, { files: { $in: files } }];
+    }
+    const size = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 200));
+    const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const [total, all, active] = await Promise.all([
+      JobModel.countDocuments(filter),
+      JobModel.countDocuments(scope),
+      JobModel.countDocuments({ ...scope, status: { $in: ["queued", "sending", "waiting"] } }),
+    ]);
+    const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / size)));
+    const jobs = await JobModel.find(filter)
+      .select("-atenxionToken -servers.atenxionToken -servers.items.responseBody -batches.responseBody")
       .populate(JOB_POPULATE_PATHS)
-      .sort({ createdAt: -1 })
-      .limit(200);
-    res.json({ jobs });
+      .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size);
+    res.json({ jobs, page, pages: Math.max(1, Math.ceil(total / size)), total, all, active });
   });
 
   router.get("/jobs/:id", async (req, res) => {
-    const job = await JobModel.findById(req.params.id)
+    const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) })
       .select("-atenxionToken -servers.atenxionToken")
       .populate(JOB_POPULATE_PATHS);
     if (!job) {
@@ -165,7 +145,7 @@ export function jobsRouter() {
 
   router.post("/jobs/:id/delete-files", async (req, res) => {
     try {
-      const job = await JobModel.findById(req.params.id).select("status files filesDeleted");
+      const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) }).select("status files filesDeleted");
       if (!job) {
         res.status(404).json({ error: "Job not found." });
         return;
@@ -195,7 +175,7 @@ export function jobsRouter() {
   });
 
   router.delete("/jobs/:id", async (req, res) => {
-    const job = await JobModel.findById(req.params.id).select("status files");
+    const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) }).select("status files ownerId");
     if (!job) {
       res.status(404).json({ error: "Job not found." });
       return;
@@ -211,14 +191,14 @@ export function jobsRouter() {
     await removeStoredFiles(job.files);
     await FileModel.deleteMany({ _id: { $in: job.files } });
     await JobModel.deleteOne({ _id: job._id });
-    emitJobDeleted(job._id);
+    await emitJobDeleted(job._id, job.ownerId);
     res.status(204).send();
   });
 
   router.post("/jobs/:id/cancel", async (req, res) => {
     try {
       const populated = await withJobLock(req.params.id, async () => {
-        const job = await JobModel.findById(req.params.id).select(
+        const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) }).select(
           "-atenxionToken -servers.atenxionToken"
         );
         if (!job) return null;

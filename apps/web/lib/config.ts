@@ -64,9 +64,9 @@ function asServers(config: Partial<AppConfig> & {
   return [{ ...EMPTY_DESTINATION }];
 }
 
-export async function loadConfig(): Promise<AppConfig> {
+export async function loadConfig(panelId: string): Promise<AppConfig> {
   try {
-    const response = await fetch(`${apiBase()}/api/config`, {
+    const response = await fetch(`${apiBase()}/api/config?panelId=${encodeURIComponent(panelId)}`, {
       cache: "no-store",
       headers: authHeaders(),
     });
@@ -81,12 +81,12 @@ export async function loadConfig(): Promise<AppConfig> {
       pollWaitSeconds: Number(config.pollWaitSeconds) || 5,
     };
   } catch {
-    return EMPTY_CONFIG;
+    throw new Error("Unable to load panel settings. Please try again.");
   }
 }
 
-export async function saveConfig(config: AppConfig) {
-  const next: AppConfig = {
+export async function saveConfig(config: AppConfig, panelId: string) {
+  const next = {
     servers: config.servers.map((server) => ({
       atenxionUrl: normalizeAtenxionUrl(server.atenxionUrl),
       temporalUrl: normalizeAtenxionUrl(server.temporalUrl),
@@ -95,10 +95,9 @@ export async function saveConfig(config: AppConfig) {
     })),
     maxConcurrent: Number(config.maxConcurrent),
     includeDocId: Boolean(config.includeDocId),
-    additionalPayload: asAdditionalPayload(config.additionalPayload),
     pollWaitSeconds: Number(config.pollWaitSeconds) || 5,
   };
-  const response = await fetch(`${apiBase()}/api/config`, {
+  const response = await fetch(`${apiBase()}/api/config?panelId=${encodeURIComponent(panelId)}`, {
     method: "PUT",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(next),
@@ -119,8 +118,8 @@ export async function saveConfig(config: AppConfig) {
   };
 }
 
-export async function saveAdditionalPayload(pairs: PayloadPair[]) {
-  const response = await fetch(`${apiBase()}/api/config/additional-payload`, {
+export async function saveAdditionalPayload(pairs: PayloadPair[], panelId: string) {
+  const response = await fetch(`${apiBase()}/api/config/additional-payload?panelId=${encodeURIComponent(panelId)}`, {
     method: "PUT",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ additionalPayload: asAdditionalPayload(pairs) }),
@@ -139,15 +138,6 @@ export async function saveAdditionalPayload(pairs: PayloadPair[]) {
     additionalPayload: asAdditionalPayload(body.config.additionalPayload),
     pollWaitSeconds: Number(body.config.pollWaitSeconds) || 5,
   };
-}
-
-export function configReady(config: AppConfig) {
-  return config.servers.some(
-    (server) =>
-      normalizeAtenxionUrl(server.atenxionUrl) &&
-      normalizeAtenxionUrl(server.temporalUrl) &&
-      server.atenxionToken.trim()
-  );
 }
 
 export function validateConfig(config: AppConfig) {
@@ -187,9 +177,6 @@ export function validateConfig(config: AppConfig) {
       return `${label} has an invalid URL.`;
     }
     const agentIds = server.agentIds.map((id) => id.trim().toLowerCase()).filter(Boolean);
-    if (!agentIds.length) {
-      return `${label} needs at least one Agent ID.`;
-    }
     for (const agentId of agentIds) {
       if (!/^[a-f0-9]{24}$/.test(agentId)) {
         return `${label} Agent ID "${agentId}" must be a 24-character hex ObjectId.`;

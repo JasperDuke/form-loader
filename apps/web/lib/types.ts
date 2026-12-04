@@ -58,6 +58,7 @@ export type DispatchItem = {
   workflowId?: string;
   runId?: string;
   temporalStatus?: string;
+  subagentWorkflows?: { temporalStatus?: string }[];
   polledAt?: string;
   sentAt?: string;
   responseStatus?: number;
@@ -70,6 +71,7 @@ export type ServerRun = {
   atenxionUrl: string;
   temporalUrl: string;
   status: string;
+  error?: string;
   items: DispatchItem[];
 };
 
@@ -83,9 +85,11 @@ export type JobStatus =
   | "partial";
 
 export type JobRecord = {
+  panelId: string;
+  panelName: string;
+  ownerEmail: string;
   _id: string;
   eventId: string;
-  jobDescription: string;
   atenxionUrl: string;
   temporalUrl?: string;
   maxConcurrent?: number;
@@ -109,10 +113,8 @@ export function apiBase() {
   return raw.replace(/\/+$/, "");
 }
 
-export function wsUrl(token?: string) {
-  const base = `${apiBase().replace(/^http/, "ws")}/ws`;
-  if (!token) return base;
-  return `${base}?token=${encodeURIComponent(token)}`;
+export function wsUrl() {
+  return apiBase().replace(/^http/, "ws") + "/ws";
 }
 
 export function normalizeAtenxionUrl(url: string) {
@@ -219,7 +221,8 @@ export function submissionCounts(job: JobRecord) {
 
 export function statusLabel(status: string) {
   const normalized = normalizeItemStatus(status);
-  if (normalized === "sent") return "done";
+  if (normalized === "completed") return "Dispatch complete";
+  if (normalized === "sent") return "Sent";
   if (normalized === "running") return "running";
   if (normalized === "sending") return "sending";
   if (normalized === "pending") return "waiting";
@@ -228,13 +231,18 @@ export function statusLabel(status: string) {
   return normalized.replace(/_/g, " ");
 }
 
-export function itemStatusLabel(status: string, jobComplete: boolean) {
-  const normalized = normalizeItemStatus(status);
-  if (normalized === "sent" || (jobComplete && normalized === "running")) return "done";
+export function itemStatusLabel(item: DispatchItem) {
+  const normalized = normalizeItemStatus(item.status);
+  if (normalized === "sent") {
+    return item.temporalStatus === "WORKFLOW_EXECUTION_STATUS_COMPLETED" ? "Completed" : "Sent";
+  }
   if (normalized === "failed") return "failed";
   if (normalized === "cancelled") return "cancelled";
   if (normalized === "sending") return "sending";
-  if (normalized === "running") return "running";
+  if (normalized === "running" && item.subagentWorkflows?.length && !item.error) {
+    return "Waiting for linked workflows";
+  }
+  if (normalized === "running") return item.error ? "Status unconfirmed" : "running";
   if (normalized === "pending") return "waiting";
   return normalized;
 }

@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Figtree } from "next/font/google";
 import { PublicEnvScript } from "next-runtime-env";
-import { ConfigProvider } from "@/components/ConfigProvider";
 import "./globals.css";
 
 const figtree = Figtree({
@@ -26,7 +25,7 @@ export default function RootLayout({
         <PublicEnvScript />
       </head>
       <body className={`${figtree.variable} font-sans antialiased`}>
-        <ConfigProvider>{children}</ConfigProvider>
+        {children}
       </body>
     </html>
   );

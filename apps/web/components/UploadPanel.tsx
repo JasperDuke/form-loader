@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { uploadFiles, startAnalyze } from "@/lib/api";
-import { configReady } from "@/lib/config";
+import type { Panel } from "@/lib/workspace";
 import {
   ACCEPT_ATTR,
   MAX_FILE_BYTES,
@@ -11,9 +11,8 @@ import {
   formatBytes,
   isAllowedFile,
   type FileRecord,
+  type JobRecord,
 } from "@/lib/types";
-import { BRAND_NAME } from "@/lib/brand";
-import { useConfig } from "./ConfigProvider";
 
 type Staged = {
   localId: string;
@@ -24,18 +23,17 @@ type Staged = {
 };
 
 type Props = {
-  onDispatched: (jobId: string) => void;
+  panel: Panel;
+  onDispatched: (job: JobRecord) => void;
 };
 
-export function UploadPanel({ onDispatched }: Props) {
-  const { config, loading: configLoading, setOpen } = useConfig();
+export function UploadPanel({ panel, onDispatched }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceMode = useRef(false);
   const [items, setItems] = useState<Staged[]>([]);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [needConfig, setNeedConfig] = useState(false);
 
   const totals = useMemo(() => {
     const bytes = items.reduce((sum, item) => sum + item.file.size, 0);
@@ -45,7 +43,6 @@ export function UploadPanel({ onDispatched }: Props) {
   function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
     setBanner(null);
-    setNeedConfig(false);
     setItems((current) => {
       const next = replaceMode.current ? [] : [...current];
       replaceMode.current = false;
@@ -90,14 +87,6 @@ export function UploadPanel({ onDispatched }: Props) {
 
   async function onUpload() {
     setBanner(null);
-    if (configLoading) {
-      setBanner("Loading configuration…");
-      return;
-    }
-    if (!configReady(config)) {
-      setNeedConfig(true);
-      return;
-    }
     const valid = items.filter((item) => item.status !== "error");
     if (!valid.length) {
       setBanner("Add at least one valid file.");
@@ -124,7 +113,7 @@ export function UploadPanel({ onDispatched }: Props) {
         try {
           const [remote] = item.remote
             ? [item.remote]
-            : await uploadFiles([item.file]);
+            : await uploadFiles([item.file], panel.id);
           uploaded.push(remote);
           setItems((current) =>
             current.map((row) =>
@@ -139,7 +128,7 @@ export function UploadPanel({ onDispatched }: Props) {
           setItems((current) =>
             current.map((row) =>
               row.localId === item.localId
-                ? { ...row, status: "error", error: message }
+                ? { ...row, status: "ready", error: message }
                 : row
             )
           );
@@ -152,11 +141,11 @@ export function UploadPanel({ onDispatched }: Props) {
       setBusy("Starting queue…");
       const job = await startAnalyze({
         fileIds: uploaded.map((file) => file._id),
-        jobDescription: "",
+        panelId: panel.id,
       });
       setItems([]);
       setBusy(null);
-      onDispatched(job._id);
+      onDispatched(job);
     } catch (error) {
       setBusy(null);
       setBanner(error instanceof Error ? error.message : "Dispatch failed.");
@@ -164,24 +153,8 @@ export function UploadPanel({ onDispatched }: Props) {
   }
 
   return (
-    <section className="overflow-hidden rounded-lg border border-line bg-white shadow-[0_14px_40px_rgba(18,18,18,0.05)]">
-      <div className="flex items-end justify-between border-b border-line px-6 py-6 md:px-10">
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-muted">
-            {BRAND_NAME}
-          </p>
-          <h2 className="mt-2 font-serif text-4xl">Upload files</h2>
-          <p className="mt-2 max-w-md text-sm leading-6 text-muted">
-            Drop your documents here. Each file is sent to every destination with
-            the same payload and the same Doc_ID. Max concurrent is per server.
-          </p>
-        </div>
-        <div className="hidden text-right text-xs text-muted sm:block">
-          <p>01 / 02</p>
-          <p className="mt-1">Prepare files</p>
-        </div>
-      </div>
-
+    <fieldset aria-label="Document upload" disabled={Boolean(busy)} className="upload-box overflow-hidden rounded-lg border border-line bg-white shadow-[0_14px_40px_rgba(18,18,18,0.05)]">
+      <div className="upload-head"><h2>Prepare documents</h2><span className="status-chip">{panel.destinationCount} destination{panel.destinationCount === 1 ? "" : "s"}</span></div>
       <div className="mono-scroll overflow-auto px-6 py-7 md:px-10">
         <div
           onDragOver={(event) => {
@@ -192,21 +165,20 @@ export function UploadPanel({ onDispatched }: Props) {
           onDrop={(event) => {
             event.preventDefault();
             setDragging(false);
-            if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
+            if (!busy && event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
           }}
-          className={`flex min-h-[270px] flex-col items-center justify-center rounded-xl border border-dashed px-6 py-10 text-center transition ${
+          className={`flex min-h-[180px] flex-col items-center justify-center rounded-xl border border-dashed px-6 py-10 text-center transition ${
             dragging ? "border-ink bg-paper" : "border-line bg-paper/50"
           }`}
         >
           <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-full border border-line bg-white">
             <span className="text-xl text-muted">↑</span>
           </div>
-          <p className="font-serif text-3xl">Upload your files</p>
-          <p className="mt-2 text-sm text-muted">Drag & drop files here</p>
+          <p className="font-serif text-3xl">Drop files here</p>
           <p className="my-1 text-xs text-muted">or</p>
           <button
             type="button"
-            onClick={() => inputRef.current?.click()}
+            onClick={() => { replaceMode.current = false; inputRef.current?.click(); }}
             className="mt-3 rounded-md border border-ink px-5 py-2.5 text-xs font-medium uppercase tracking-[0.14em] transition hover:bg-ink hover:text-paper"
           >
             Browse files
@@ -278,19 +250,6 @@ export function UploadPanel({ onDispatched }: Props) {
           </ul>
         ) : null}
 
-        {needConfig ? (
-          <div className="mt-4 rounded-lg border border-ink bg-paper px-4 py-3 text-sm">
-            <p>Please configure at least one Atenxion destination first.</p>
-            <button
-              type="button"
-              onClick={() => setOpen(true)}
-              className="mt-2 text-xs uppercase tracking-[0.16em] underline underline-offset-4"
-            >
-              Open Configuration
-            </button>
-          </div>
-        ) : null}
-
         {banner ? (
           <p className="mt-4 rounded-lg border border-ink bg-paper px-4 py-3 text-sm">
             {banner}
@@ -300,19 +259,17 @@ export function UploadPanel({ onDispatched }: Props) {
 
       <div className="flex items-center justify-between gap-4 border-t border-line bg-paper px-6 py-5 md:px-10">
         <p className="hidden text-xs text-muted sm:block">
-          {config.servers.length} destination{config.servers.length === 1 ? "" : "s"} ·{" "}
-          {config.maxConcurrent} max concurrent each
-          {config.includeDocId ? " · Doc_ID on" : ""}
+          {panel.destinationCount ? "Files go to this panel’s configured destinations." : "An administrator must complete this panel’s destination settings."}
         </p>
         <button
           type="button"
-          disabled={Boolean(busy)}
+          disabled={Boolean(busy) || !panel.destinationCount || !items.some(item => item.status !== "error")}
           onClick={onUpload}
           className="ml-auto rounded-md border border-ink bg-ink px-7 py-3 text-xs font-medium uppercase tracking-[0.16em] text-paper transition disabled:opacity-50 hover:bg-transparent hover:text-ink"
         >
-          {busy || "Upload"}
+          {busy || "Submit to " + panel.name}
         </button>
       </div>
-    </section>
+    </fieldset>
   );
 }

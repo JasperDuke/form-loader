@@ -5,7 +5,10 @@ import dotenv from "dotenv";
 import express from "express";
 import mongoose from "mongoose";
 import { uploadsDir } from "./paths.js";
-import { requireAuth } from "./middleware/auth.js";
+import { identify } from "./middleware/auth.js";
+import { initializeWorkspace } from "./services/bootstrap.js";
+import { panelsRouter } from "./routes/panels.js";
+import { forwardErrors } from "./routes/asyncRouter.js";
 import { authRouter } from "./routes/auth.js";
 import { filesRouter } from "./routes/files.js";
 import { configRouter } from "./routes/config.js";
@@ -44,14 +47,15 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.use("/api", authRouter());
-app.use("/api", requireAuth, filesRouter(() => PORT));
-app.use("/api", requireAuth, configRouter());
-app.use("/api", requireAuth, jobsRouter());
+app.use("/api", forwardErrors(authRouter()));
+app.use("/api", identify);
+for (const router of [panelsRouter(), filesRouter(() => PORT), configRouter(), jobsRouter()]) {
+  app.use("/api", forwardErrors(router));
+}
 
 app.use((error, _req, res, _next) => {
   if (error) {
-    res.status(500).json({ error: error.message || "Server error." });
+    res.status(error.name === "CastError" ? 400 : error.status || 500).json({ error: error.name === "CastError" ? "Invalid identifier." : error.message || "Server error." });
   }
 });
 
@@ -60,9 +64,10 @@ async function start() {
 
   try {
     await mongoose.connect(MONGODB_URI);
-    console.log("MongoDB connected");
+    await initializeWorkspace();
+    console.log("Workspace ready");
   } catch (error) {
-    console.error("MongoDB connection failed:", error.message);
+    console.error("Workspace initialization failed:", error.message);
     console.error("Ensure MongoDB is running and MONGODB_URI is reachable.");
     process.exit(1);
   }

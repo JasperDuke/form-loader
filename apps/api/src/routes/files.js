@@ -2,6 +2,8 @@ import fs from "fs";
 import path from "path";
 import express from "express";
 import multer from "multer";
+import { loadPanel } from "./panels.js";
+import { DEFAULT_EMAIL, ownerScope } from "../middleware/auth.js";
 import { FileModel } from "../models/File.js";
 import { uploadsDir } from "../paths.js";
 import { resolvePublicOrigin } from "../publicOrigin.js";
@@ -17,12 +19,33 @@ import {
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
-  filename: (_req, file, cb) => cb(null, createStoredName(file.originalname)),
+  destination: (req, _file, cb) => {
+    const folder = req.user.email === DEFAULT_EMAIL ? "" : req.user.shortId;
+    if (folder !== "" && !/^\d{6}$/.test(folder)) return cb(new Error("Invalid upload folder."));
+    req.uploadFolder = folder;
+    const dir = path.join(uploadsDir, folder);
+    fs.mkdir(dir, { recursive: true }, error => cb(error, dir));
+  },
+  filename: async (req, file, cb) => {
+    let timestamp = Date.now();
+    try {
+      while (true) {
+        const name = createStoredName(file.originalname, timestamp++);
+        try {
+          const handle = await fs.promises.open(path.join(uploadsDir, req.uploadFolder, name), "wx");
+          await handle.close();
+          return cb(null, name);
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+        }
+      }
+    } catch (error) { cb(error); }
+  },
 });
 
 const upload = multer({
   storage,
+  defParamCharset: "utf8",
   limits: {
     fileSize: MAX_FILE_BYTES,
     files: MAX_FILES,
@@ -57,7 +80,7 @@ function multerErrorMessage(error) {
 export function filesRouter(getPort) {
   const router = express.Router();
 
-  router.post("/upload", (req, res) => {
+  router.post("/upload", loadPanel({ forSubmission: true }), (req, res) => {
     upload.array("files", MAX_FILES)(req, res, async (error) => {
       if (error) {
         const mapped = multerErrorMessage(error);
@@ -78,18 +101,21 @@ export function filesRouter(getPort) {
         return;
       }
 
+      let records = [];
       try {
         const port = typeof getPort === "function" ? getPort() : getPort;
         const origin = resolvePublicOrigin(req, port);
-        const docs = await FileModel.insertMany(
-          incoming.map((file) => ({
+        const relativeName = file => path.posix.join(req.uploadFolder, file.filename);
+        records = incoming.map((file) => new FileModel({
+            ownerId: req.user._id,
+            panelId: req.panel._id,
             originalName: file.originalname,
-            storedName: file.filename,
+            storedName: relativeName(file),
             mimeType: file.mimetype,
             size: file.size,
-            publicUrl: publicFileUrl(origin, file.filename),
-          }))
-        );
+            publicUrl: publicFileUrl(origin, relativeName(file)),
+          }));
+        const docs = await FileModel.insertMany(records);
 
         res.json({
           files: docs.map((doc) => ({
@@ -103,13 +129,17 @@ export function filesRouter(getPort) {
           })),
         });
       } catch (saveError) {
+        await Promise.allSettled([
+          FileModel.deleteMany({ _id: { $in: records.map(file => file._id) } }),
+          ...incoming.map(file => fs.promises.unlink(file.path)),
+        ]);
         res.status(500).json({ error: saveError.message || "Upload failed." });
       }
     });
   });
 
   router.get("/files/:id/download", async (req, res) => {
-    const doc = await FileModel.findById(req.params.id);
+    const doc = await FileModel.findOne({ _id: req.params.id, ...ownerScope(req.user) });
     if (!doc || doc.removedAt) {
       res.status(404).json({ error: "File not found." });
       return;

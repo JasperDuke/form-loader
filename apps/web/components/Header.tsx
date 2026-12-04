@@ -1,83 +1,68 @@
 "use client";
 
 import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { useConfig } from "./ConfigProvider";
-import { clearAuthToken } from "@/lib/auth";
-import { BRAND_NAME } from "@/lib/brand";
+import type { Account } from "@/lib/workspace";
+import { SignOut } from "./Account";
 
-type Props = {
-  activeTab: "dispatch" | "history";
-  onTabChange: (tab: "dispatch" | "history") => void;
+export type Tab = "panels" | "history" | "team" | "account";
+const paths: Record<Tab, string> = {
+  panels: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  history: "M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2",
+  team: "M3 20v-2a5 5 0 0 1 10 0v2 M16 13a5 5 0 0 1 5 5v2 M11 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M16 4a3 3 0 0 1 0 6",
+  account: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 8 0 0 1 16 0v2",
 };
-
-export function Header({ activeTab, onTabChange }: Props) {
-  const router = useRouter();
-  const { setOpen, setPayloadOpen } = useConfig();
-
-  function signOut() {
-    clearAuthToken();
-    router.replace("/login");
-  }
-
+export function Header({
+  user,
+  activeTab,
+  titles,
+  onTabChange,
+}: {
+  user: Account;
+  activeTab: Tab;
+  titles: Record<Tab, string>;
+  onTabChange: (tab: Tab) => void;
+}) {
+  const tabs: Tab[] = [
+    "panels",
+    "history",
+    ...(user.role === "admin" ? ["team" as Tab] : []),
+    "account",
+  ];
   return (
-    <header className="border-b border-line bg-paper">
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-5 md:px-10">
-        <div className="flex min-w-0 items-center gap-3">
-          <Image
-            src="/ram-logo.jpg"
-            alt="RAM"
-            width={120}
-            height={40}
-            className="h-9 w-auto shrink-0 object-contain"
-            priority
-          />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium leading-tight md:text-base">
-              {BRAND_NAME}
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setPayloadOpen(true)}
-            className="rounded-md border border-line bg-white px-3 py-2 text-[10px] font-medium uppercase tracking-[0.14em] transition hover:border-ink hover:bg-wash md:px-4 md:text-[11px]"
-          >
-            Add Extra
-          </button>
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            className="rounded-md border border-line bg-white px-3 py-2 text-[10px] font-medium uppercase tracking-[0.14em] transition hover:border-ink hover:bg-wash md:px-4 md:text-[11px]"
-          >
-            Configuration
-          </button>
-          <button
-            type="button"
-            onClick={signOut}
-            className="rounded-md border border-line bg-white px-3 py-2 text-[10px] font-medium uppercase tracking-[0.14em] text-muted transition hover:border-ink hover:text-ink md:px-4 md:text-[11px]"
-          >
-            Sign out
-          </button>
-        </div>
+    <aside className="rail">
+      <div className="brand">
+        <Image src="/ram-logo.jpg" width={78} height={38} alt="RAM" priority />
+        <span>Extraction Portal</span>
       </div>
-      <nav className="mx-auto flex max-w-[1440px] gap-7 px-5 md:px-10" aria-label="Main navigation">
-        {(["dispatch", "history"] as const).map((tab) => (
+      <nav aria-label="Workspace navigation">
+        {tabs.map((tab) => (
           <button
             key={tab}
-            type="button"
+            aria-current={activeTab === tab ? "page" : undefined}
+            className={activeTab === tab ? "nav-active" : ""}
             onClick={() => onTabChange(tab)}
-            className={`border-b-2 px-0 py-3 text-xs font-medium uppercase tracking-[0.16em] transition ${
-              activeTab === tab
-                ? "border-ink text-ink"
-                : "border-transparent text-muted hover:text-ink"
-            }`}
           >
-            {tab === "dispatch" ? "Upload" : "History"}
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d={paths[tab]} />
+            </svg>
+            {titles[tab]}
           </button>
         ))}
       </nav>
-    </header>
+      <div className="rail-footer">
+        <span>{user.role === "admin" ? "Administrator" : "Member"}</span>
+        <SignOut />
+      </div>
+    </aside>
   );
 }

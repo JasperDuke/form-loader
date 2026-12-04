@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import * as mammoth from "mammoth";
 import * as XLSX from "xlsx";
-import { downloadUrl } from "@/lib/api";
+import { DownloadButton } from "./DownloadButton";
 import { fileExtension, formatBytes, type FileRecord } from "@/lib/types";
 
 type Props = {
@@ -72,12 +72,7 @@ export function FilePreview({ file, onClose }: Props) {
             <p className="text-xs text-muted">{formatBytes(file.size)}</p>
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href={downloadUrl(file._id)}
-              className="rounded-md border border-line px-3 py-1.5 text-xs font-medium uppercase tracking-[0.14em] hover:border-ink hover:bg-wash"
-            >
-              Download
-            </a>
+            <DownloadButton file={file}/>
             <button
               type="button"
               onClick={onClose}
@@ -99,12 +94,7 @@ export function FilePreview({ file, onClose }: Props) {
           ) : error ? (
             <p className="p-8 text-sm">{error}</p>
           ) : (
-            <div className="document-sheet">
-              <div
-                className="prose-preview"
-                dangerouslySetInnerHTML={{ __html: html || "" }}
-              />
-            </div>
+            <iframe title={file.originalName} sandbox="" className="h-full w-full bg-white" srcDoc={html || ""}/>
           )}
         </div>
       </div>
