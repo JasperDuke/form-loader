@@ -45,9 +45,7 @@ export function HistoryList({ jobs, selectedId, onSelect }: Props) {
               const totals = submissionCounts(job);
               const servers = jobServers(job);
               const active = isActiveStatus(job.status);
-              const progress = active
-                ? ((totals.total - totals.waiting) / Math.max(totals.total, 1)) * 100
-                : ((totals.done + totals.failed) / Math.max(totals.total, 1)) * 100;
+              const progress = ((totals.done + totals.failed) / Math.max(totals.total, 1)) * 100;
               return (
                 <li key={job._id} className="border-b border-line last:border-b-0">
                   <button

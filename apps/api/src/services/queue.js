@@ -139,7 +139,7 @@ function progressSnapshot(job) {
         id: String(item._id),
         status: normalizeItemStatus(item.status),
         error: item.error || "",
-
+        temporalStatus: item.temporalStatus,
       })),
     })),
   });
@@ -232,6 +232,9 @@ function temporalError(error) {
 }
 
 async function readItemStatus(server, item) {
+  if (isTerminalWorkflow(item.temporalStatus)) {
+    return { id: item._id, runId: item.runId, workflowStatus: item.temporalStatus };
+  }
   try {
     const status = await pollWorkflow({
       temporalUrl: server.temporalUrl,
@@ -253,7 +256,7 @@ async function readAgentActivity(server) {
   }
 }
 
-function applyStatuses(server, results) {
+function applyStatuses(server, results, agentActivity) {
   for (const result of results) {
     const item = server.items.id(result.id);
     if (!item || item.status !== "running") continue;
@@ -263,8 +266,10 @@ function applyStatuses(server, results) {
     item.runId = result.runId;
     item.polledAt = new Date();
     if (!isTerminalWorkflow(result.workflowStatus)) continue;
-    item.status = isSuccessfulWorkflow(result.workflowStatus) ? "sent" : "failed";
-    if (item.status === "failed") {
+    if (isSuccessfulWorkflow(result.workflowStatus)) {
+      if (!server.agentIds?.length || agentActivity?.count === 0) item.status = "sent";
+    } else {
+      item.status = "failed";
       const state = result.workflowStatus
         .replace("WORKFLOW_EXECUTION_STATUS_", "").replaceAll("_", " ").toLowerCase();
       item.error = `Temporal workflow ${state}.`;
@@ -292,10 +297,9 @@ async function processServer(jobId, serverId) {
         }
       }
       const tracked = destination.items.filter((item) => item.status === "running" && item.workflowId);
-      [results, agentActivity] = await Promise.all([
-        Promise.all(tracked.map((item) => readItemStatus(destination, item))),
-        !accessError && destination.agentIds?.length ? readAgentActivity(destination) : undefined,
-      ]);
+      results = await Promise.all(tracked.map((item) => readItemStatus(destination, item)));
+      // Confirm the agents are idle after observing the main workflow's outcome.
+      if (!accessError && destination.agentIds?.length) agentActivity = await readAgentActivity(destination);
     }
 
     const step = await withJobLock(jobId, async () => {
@@ -310,7 +314,7 @@ async function processServer(jobId, serverId) {
           if (!isTerminalItem(item.status)) item.status = "cancelled";
         }
       } else {
-        applyStatuses(server, results);
+        applyStatuses(server, results, agentActivity);
       }
 
       server.error = cancelled ? undefined : accessError;

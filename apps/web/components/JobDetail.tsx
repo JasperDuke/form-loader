@@ -46,9 +46,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
   const selectedCounts = itemCounts(selected?.items || []);
   const canCancel = isActiveStatus(job.status);
   const jobComplete = !canCancel;
-  const overallProgress = jobComplete
-    ? ((totals.done + totals.failed) / Math.max(totals.total, 1)) * 100
-    : ((totals.total - totals.waiting) / Math.max(totals.total, 1)) * 100;
+  const overallProgress = ((totals.done + totals.failed) / Math.max(totals.total, 1)) * 100;
 
   async function onCancel() {
     setCancelling(true);
@@ -245,12 +243,12 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                 </>
               )}
             </div>
-            {!jobComplete && selectedCounts.waiting > 0 && selected.agentRunningCount !== undefined && (
+            {!jobComplete && (selectedCounts.waiting > 0 || selectedCounts.processing > 0) && selected.agentRunningCount !== undefined && (
               <p className="mb-3 text-sm text-muted">
                 {selected.agentRunningCount} matching Temporal workflows running · limit {job.maxConcurrent ?? job.batchSize}
               </p>
             )}
-            {(selected.error || (selectedCounts.waiting > 0 && selected.agentCountError)) && (
+            {(selected.error || (!jobComplete && selected.agentCountError)) && (
               <p className="notice" role="status">
                 {selected.error || selected.agentCountError} The destination will retry its Temporal check.
               </p>

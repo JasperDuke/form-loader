@@ -23,17 +23,12 @@ const EMPTY_SERVER = {
 export function normalizeAgentIds(input) {
   if (!Array.isArray(input)) return [];
   const seen = new Set();
-  const out = [];
   for (const raw of input) {
-    const id = String(raw || "")
-      .trim()
-      .toLowerCase();
-    if (!id || seen.has(id)) continue;
-    if (!/^[a-f0-9]{24}$/.test(id)) continue;
-    seen.add(id);
-    out.push(id);
+    if (typeof raw !== "string") continue;
+    const value = raw.trim();
+    if (value) seen.add(/^[a-f0-9]{24}$/i.test(value) ? value.toLowerCase() : value);
   }
-  return out;
+  return [...seen];
 }
 
 export function normalizeServers(config) {

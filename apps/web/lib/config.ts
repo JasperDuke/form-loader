@@ -91,7 +91,7 @@ export async function saveConfig(config: AppConfig, panelId: string) {
       atenxionUrl: normalizeAtenxionUrl(server.atenxionUrl),
       temporalUrl: normalizeAtenxionUrl(server.temporalUrl),
       atenxionToken: server.atenxionToken.trim(),
-      agentIds: server.agentIds.map((id) => id.trim().toLowerCase()).filter(Boolean),
+      agentIds: server.agentIds.map((value) => value.trim()).filter(Boolean),
     })),
     maxConcurrent: Number(config.maxConcurrent),
     includeDocId: Boolean(config.includeDocId),
@@ -175,12 +175,6 @@ export function validateConfig(config: AppConfig) {
       }
     } catch {
       return `${label} has an invalid URL.`;
-    }
-    const agentIds = server.agentIds.map((id) => id.trim().toLowerCase()).filter(Boolean);
-    for (const agentId of agentIds) {
-      if (!/^[a-f0-9]{24}$/.test(agentId)) {
-        return `${label} Agent ID "${agentId}" must be a 24-character hex ObjectId.`;
-      }
     }
   }
   return null;

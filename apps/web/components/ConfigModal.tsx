@@ -143,22 +143,23 @@ export function ConfigModal() {
               </div>
             </label>
             <div className="mt-3">
-              <p className="text-xs uppercase tracking-[0.16em] text-muted">Agent IDs (optional)</p>
+              <p className="text-xs uppercase tracking-[0.16em] text-muted">Agent names or IDs (optional)</p>
               <p className="mt-1 text-xs text-muted">
-                List the main and subagent IDs to count in Temporal. Leave blank to count this submission’s active files.
+                Enter each agent name exactly as it appears in the Temporal workflow ID, including capitalization and spaces.
+                Legacy agent IDs also work. Leave blank to count this submission’s active files.
               </p>
               <div className="mt-2 space-y-2">
                 {(server.agentIds?.length ? server.agentIds : [""]).map((agentId, agentIndex) => (
                   <div key={agentIndex} className="flex gap-2">
                     <input
-                      aria-label={`Destination ${index + 1} agent ID ${agentIndex + 1}`}
+                      aria-label={`Destination ${index + 1} agent name or ID ${agentIndex + 1}`}
                       value={agentId}
                       onChange={(event) => {
                         const next = [...(server.agentIds?.length ? server.agentIds : [""])];
                         next[agentIndex] = event.target.value;
                         updateServer(index, { agentIds: next });
                       }}
-                      placeholder="6aa8f1cbb175e40aaf2c1143"
+                      placeholder="BDO with LLM Extraction_Prod"
                       className="min-w-0 flex-1 rounded-md border border-line px-3 py-2 font-mono text-sm outline-none focus:border-ink"
                     />
                     {(server.agentIds?.length || 0) > 1 ? (
@@ -187,7 +188,7 @@ export function ConfigModal() {
                 }
                 className="mt-2 text-xs uppercase tracking-[0.14em] text-muted hover:text-ink"
               >
-                Add agent ID
+                Add agent
               </button>
             </div>
           </div>

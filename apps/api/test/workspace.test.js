@@ -12,10 +12,31 @@ import test from "node:test";
 import mongoose from "mongoose";
 import { WebSocket } from "ws";
 import { hashPassword } from "../src/middleware/auth.js";
+import { countRunningAgentWorkflows } from "../src/services/temporal.js";
 
 const apiDir = fileURLToPath(new URL("../", import.meta.url));
 const webDir = fileURLToPath(new URL("../../web/", import.meta.url));
 const email = "system@atenxion.ai";
+
+test("Temporal counts exact agent names and legacy IDs once per execution", async (t) => {
+  const workflowIds = [
+    "chat-temporal-agent-RAM Financial for Scanned Documents-0edbb78029b3472b8799b9d22d356f22",
+    "chat-temporal-agent-RAM Master Chain-efefb0fe25214ae5a8ba14eafdf4c543",
+    "chat-temporal-agent-BDO with LLM Extraction_Prod-802b299f1c4a4cfc9da61bd8b8faced2",
+    "chat-temporal-agent-0123456789abcdef01234567-event_legacy",
+    "chat-temporal-agent-RAM Master Chain-Extra-efefb0fe25214ae5a8ba14eafdf4c543",
+    "chat-temporal-agent-ram master chain-efefb0fe25214ae5a8ba14eafdf4c543",
+  ];
+  const rows = workflowIds.map((workflowId, i) => ({
+    execution: { workflowId, runId: String(i) }, status: "WORKFLOW_EXECUTION_STATUS_RUNNING",
+  }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({ executions: [...rows, rows[0]] }));
+  const count = (agentIds) => countRunningAgentWorkflows({ temporalUrl: "http://temporal.test", agentIds });
+  assert.equal(await count(["RAM Financial for Scanned Documents", "RAM Master Chain",
+    "BDO with LLM Extraction_Prod", "0123456789ABCDEF01234567"]), 4);
+  assert.equal(await count(["RAM Master Chain-Extra"]), 1);
+  assert.equal(await count(["RAM Master", "BDO with LLM Extraction_prod"]), 0);
+});
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -137,6 +158,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   const secondAgentId = "abcdef0123456789abcdef01";
   const otherAgentId = "fedcba9876543210fedcba98";
   const separatePanelAgent = "a".repeat(24);
+  const intakeSubagent = "chat-temporal-agent-BDO with LLM Extraction_Prod-802b299f1c4a4cfc9da61bd8b8faced2";
   const workflows = new Map();
   const workflowReads = new Map();
   const envelope = { reject: false };
@@ -196,6 +218,9 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
     const state = ["rolling", "counted"].includes(destination) ? "RUNNING" : "COMPLETED";
     const workflow = { state, runId, destination };
     workflows.set(workflowId, workflow);
+    if (destination === "intake") {
+      workflows.set(intakeSubagent, { destination, runId: "intake-child", state: "RUNNING" });
+    }
     triggers.push({ url: req.url, method: req.method, authorization: req.headers.authorization, payload, workflowId });
     res.end(JSON.stringify({ workflowId, runId }));
   });
@@ -579,9 +604,12 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       assert.equal(await page.getByLabel("Agent-wide limit", { exact: true }).count(), 0);
       assert.equal(await page.getByLabel("Subagent to wait for", { exact: true }).count(), 0);
       await page.getByLabel("Atenxion Token").fill("test-destination");
-      await page.getByLabel("Destination 1 agent ID 1").fill("0123456789abcdef01234567");
+      await page.getByLabel("Destination 1 agent name or ID 1").fill("BDO with LLM Extraction_Prod");
       await page.getByRole("button", { name: "Save Configuration" }).click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
+      const intakePanel = (await call("/panels", admin)).panels.find(panel => panel.name === "Customer intake");
+      const intakeSettings = await call("/config?panelId=" + intakePanel.id, admin);
+      assert.deepEqual(intakeSettings.config.servers[0].agentIds, ["BDO with LLM Extraction_Prod"]);
       await page.getByRole("button", { name: "Extra payload" }).click();
       await page.getByRole("dialog").getByLabel("Key", { exact: true }).fill("source");
       await page.getByRole("dialog").getByLabel("Value", { exact: true }).fill("customer");
@@ -629,6 +657,9 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       const publicResponse = await fetch(publicFile);
       assert.equal(publicResponse.status, 200);
       assert.equal(await publicResponse.text(), "browser fixture");
+      await page.getByText("Waiting for agents", { exact: true }).waitFor();
+      assert.equal(await page.getByText("Completed", { exact: true }).count(), 0);
+      workflows.get(intakeSubagent).state = "COMPLETED";
       await page.getByText("Completed", { exact: true }).first().waitFor();
       assert.equal(intakeTriggers().length, 1);
       const downloadReady = page.waitForEvent("download");
@@ -744,21 +775,27 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
     workflows.set(workflowId, run);
     return run;
   }
-  externalWorkflow(firstAgentId);
+  const matchingExternal = externalWorkflow(firstAgentId);
   externalWorkflow(otherAgentId);
   const gateFile = await upload(alice, gatedPanel.id, "agent limit fixture");
   const gateJob = (await submit(alice, gatedPanel.id, gateFile)).job;
-  await eventually(async () => (await call("/jobs/" + gateJob._id, alice)).job.status === "completed");
+  await eventually(async () => {
+    const { job } = await call("/jobs/" + gateJob._id, alice);
+    const [item] = job.servers[0].items;
+    return job.status === "sending" && item.status === "running" &&
+      item.temporalStatus === "WORKFLOW_EXECUTION_STATUS_COMPLETED" && job.servers[0].agentRunningCount === 1;
+  });
   assert.equal(triggers.filter(({ url }) => url.startsWith("/gated/")).length, 1);
-  assert.equal((await call("/jobs/" + gateJob._id, alice)).job.servers[0].agentRunningCount, 1);
+  matchingExternal.state = "COMPLETED";
+  await eventually(async () => (await call("/jobs/" + gateJob._id, alice)).job.status === "completed");
   t.diagnostic("Verified one matching external workflow leaves one slot at a configured limit of two.");
 
   const countedPanel = (await call("/panels", admin, "POST", { name: "Counted agents" }, 201)).panel;
-  const fourthAgentId = "123456789abcdef012345678";
   await call("/config?panelId=" + countedPanel.id, admin, "PUT", {
     ...config(["counted"]),
     maxConcurrent: 1,
-    servers: [{ ...destination("counted"), agentIds: [firstAgentId, secondAgentId, otherAgentId, fourthAgentId] }],
+    servers: [{ ...destination("counted"), agentIds: [firstAgentId, "RAM Master Chain",
+      "RAM Financial for Scanned Documents", "BDO with LLM Extraction_Prod"] }],
   });
   const files = await Promise.all([1, 2, 3].map(i => upload(alice, countedPanel.id, "counted " + i)));
   const { job: countedJob } = await call("/analyze", alice, "POST", {
@@ -771,8 +808,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   await eventually(async () => sent().length === 1 && (await getJob()).servers[0].agentRunningCount === 1);
 
   // The subagent has no parent link. A different panel's agent on the same server is also active.
-  function runningAgent(agentId) {
-    const id = "chat-temporal-agent-" + agentId + "-independent";
+  function runningAgent(id) {
     const run = { runId: id + "-run", state: "RUNNING", destination: "counted" };
     workflows.set(id, run);
     return run;
@@ -790,11 +826,12 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   assert.equal(separateTrigger().url, sent()[0].url);
   assert.equal(separateTrigger().authorization, "test-separate-agent");
   const unrelated = workflow(separateTrigger());
-  const subagent = runningAgent(secondAgentId);
+  const subagent = runningAgent("chat-temporal-agent-BDO with LLM Extraction_Prod-802b299f1c4a4cfc9da61bd8b8faced2");
   workflow(sent()[0]).state = "COMPLETED";
   await eventually(async () => {
     const server = (await getJob()).servers[0];
-    return server.items[0].status === "sent" && server.agentRunningCount === 1;
+    return server.items[0].status === "running" &&
+      server.items[0].temporalStatus === "WORKFLOW_EXECUTION_STATUS_COMPLETED" && server.agentRunningCount === 1;
   });
   assert.equal(sent().length, 1);
 
@@ -804,12 +841,14 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   api = startApi();
   await apiReady();
   await eventually(async () => (await getJob()).servers[0].agentCountError?.includes("503"));
+  assert.equal((await getJob()).servers[0].items[0].status, "running");
   assert.equal(sent().length, 1);
   failNextCountPage = false;
   await eventually(async () => (await getJob()).servers[0].agentRunningCount === 1);
   assert.equal(sent().length, 1);
   subagent.state = "COMPLETED";
   await eventually(() => sent().length === 2);
+  assert.equal((await getJob()).servers[0].items[0].status, "sent");
   await eventually(async () => (await getJob()).servers[0].agentRunningCount === 1);
   assert.equal(sent().length, 2);
   workflow(sent()[1]).state = "FAILED";

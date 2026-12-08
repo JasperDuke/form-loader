@@ -1,4 +1,5 @@
 import { normalizeUrl } from "../utils.js";
+import { normalizeAgentIds } from "./config.js";
 
 const WORKFLOW_API = "/api/v1/namespaces";
 const REQUEST_TIMEOUT_MS = 10000;
@@ -16,8 +17,11 @@ const WORKFLOW_STATES = [
 ];
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELED", "CANCELLED", "TERMINATED", "TIMED_OUT"]);
 
-export function agentIdOfWorkflow(workflowId) {
-  return workflowId?.match(/^chat-temporal-agent-([a-f0-9]{24})-/i)?.[1]?.toLowerCase();
+function matchesConfiguredAgent(workflowId, configured) {
+  const name = workflowId.match(/^chat-temporal-agent-(.+)-[a-f0-9]{32}$/i)?.[1];
+  if (configured.has(name)) return true;
+  const legacyId = workflowId.match(/^chat-temporal-agent-([a-f0-9]{24})-/i)?.[1];
+  return configured.has(legacyId?.toLowerCase());
 }
 
 function workflowState(status) {
@@ -59,7 +63,7 @@ export async function verifyTemporalAccess({ temporalUrl, atenxionToken }) {
 }
 
 export async function countRunningAgentWorkflows({ temporalUrl, atenxionToken, agentIds }) {
-  const configured = new Set(agentIds.map((id) => id.toLowerCase()));
+  const configured = new Set(normalizeAgentIds(agentIds));
   const executions = new Set();
   const seenPageTokens = new Set();
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
@@ -81,7 +85,7 @@ export async function countRunningAgentWorkflows({ temporalUrl, atenxionToken, a
     for (const row of rows) {
       const { workflowId, runId } = row?.execution || {};
       if (!workflowId) throw new Error("Temporal returned a workflow without an ID.");
-      if (configured.has(agentIdOfWorkflow(workflowId))) {
+      if (matchesConfiguredAgent(workflowId, configured)) {
         executions.add(runId ? `${workflowId}/${runId}` : workflowId);
       }
     }

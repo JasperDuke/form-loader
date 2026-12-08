@@ -240,7 +240,11 @@ export function itemStatusLabel(item: DispatchItem) {
   if (normalized === "failed") return "failed";
   if (normalized === "cancelled") return "cancelled";
   if (normalized === "sending") return "sending";
-  if (normalized === "running") return item.error ? "Status unconfirmed" : "running";
+  if (normalized === "running") {
+    if (item.error) return "Status unconfirmed";
+    if (item.temporalStatus === "WORKFLOW_EXECUTION_STATUS_COMPLETED") return "Waiting for agents";
+    return "running";
+  }
   if (normalized === "pending") return "waiting";
   return normalized;
 }
