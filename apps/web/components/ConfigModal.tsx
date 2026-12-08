@@ -71,7 +71,7 @@ export function ConfigModal() {
         {name} · Destinations
       </h2>
       <p className="mt-1 text-sm text-muted">
-        Each submission has its own concurrency limit at each destination. An enabled Doc_ID
+        Each destination checks its own Temporal server for available slots. An enabled Doc_ID
         uses the same value for a file across destinations.
       </p>
 
@@ -145,8 +145,7 @@ export function ConfigModal() {
             <div className="mt-3">
               <p className="text-xs uppercase tracking-[0.16em] text-muted">Agent IDs (optional)</p>
               <p className="mt-1 text-xs text-muted">
-                The main workflow covers its own Agent ID. Add other Agent IDs to wait for their linked workflows.
-                Leave blank to wait for the main workflow only.
+                List the main and subagent IDs to count in Temporal. Leave blank to count this submission’s active files.
               </p>
               <div className="mt-2 space-y-2">
                 {(server.agentIds?.length ? server.agentIds : [""]).map((agentId, agentIndex) => (
@@ -209,7 +208,7 @@ export function ConfigModal() {
 
         <label className="block">
           <span className="text-xs uppercase tracking-[0.16em] text-muted">
-            Max concurrent files
+            Concurrency limit
           </span>
           <input
             type="number"
@@ -226,8 +225,7 @@ export function ConfigModal() {
             className="mt-1 w-full rounded-md border border-line bg-white px-3 py-2 text-sm outline-none focus:border-ink"
           />
           <span className="mt-1 block text-xs text-muted">
-            Per submission and destination. When one file finishes, the submission can send
-            another.
+            Each poll can send one file per free slot. Each running workflow matching a configured agent uses one slot.
           </span>
         </label>
 
@@ -250,7 +248,7 @@ export function ConfigModal() {
             className="mt-1 w-full rounded-md border border-line bg-white px-3 py-2 text-sm outline-none focus:border-ink"
           />
           <span className="mt-1 block text-xs text-muted">
-            Time between checks for this submission’s active workflows.
+            Time between Temporal checks for available slots.
           </span>
         </label>
 

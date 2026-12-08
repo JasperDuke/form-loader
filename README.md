@@ -17,9 +17,9 @@ Use **Team members** to invite a user or resend a pending invitation. The emaile
 
 Use **Create panel** to name a panel, then open **Destinations** to set its Atenxion URL, token, and Temporal URL. Each panel can have several destinations. Extra payload fields are scoped to that panel. The server reserves the standard trigger fields. Each file and destination pair gets a persisted event ID. Queued jobs keep their configuration when an administrator changes a panel.
 
-**Max concurrent files** applies to each submission at each destination. The worker checks Temporal access before dispatching, then polls the workflow and run IDs returned for that submission’s files. A terminal workflow result frees a slot at the next poll. Other submissions have their own slots, even when they use the same agent.
+With **Agent IDs** configured, each destination lists running workflows in Temporal's default namespace at every poll. It matches the agent ObjectId in `chat-temporal-agent-{agentId}-{suffix}` against that destination's list. Each matching execution uses one slot, including main workflows, subworkflows, and work started by other submissions. With a concurrency limit of one, the next file is sent when a successful poll finds zero matches. If Temporal cannot return the complete list, dispatch pauses until a poll succeeds. Submissions check independently and can observe the same available slot.
 
-Add **Agent IDs** on a destination to require workflows from those agents for each file. The main workflow covers its own Agent ID when listed. An empty list or a list containing only the main workflow's Agent ID releases the slot when the main workflow reaches a terminal state. For other listed IDs, the portal uses the main workflow's Temporal history to link matching child workflows to that file. Its slot stays occupied until the main workflow and every required child reach a terminal state. If a required workflow link or status is missing, the file stays in progress and shows the reason.
+With the Agent IDs field empty, the concurrency limit applies to active files in that submission at that destination. In both cases, History follows the individual file’s main workflow result.
 
 ## Upgrading an existing installation
 

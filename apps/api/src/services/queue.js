@@ -2,12 +2,9 @@ import { JobModel } from "../models/Job.js";
 import { triggerAgent } from "./atenxion.js";
 import { emitJob } from "./live.js";
 import {
-  agentIdOfWorkflow,
   countRunningAgentWorkflows,
   isSuccessfulWorkflow,
   isTerminalWorkflow,
-  listLinkedSubagents,
-  pollLinkedSubagent,
   pollWorkflow,
   verifyTemporalAccess,
 } from "./temporal.js";
@@ -142,7 +139,7 @@ function progressSnapshot(job) {
         id: String(item._id),
         status: normalizeItemStatus(item.status),
         error: item.error || "",
-        subagentStatuses: item.subagentWorkflows?.map((child) => child.temporalStatus),
+
       })),
     })),
   });
@@ -235,74 +232,16 @@ function temporalError(error) {
 }
 
 async function readItemStatus(server, item) {
-  const id = item._id;
-  const connection = {
-    temporalUrl: server.temporalUrl,
-    atenxionToken: server.atenxionToken,
-  };
-  const expectedChildAgentIds = new Set(server.agentIds);
-  expectedChildAgentIds.delete(agentIdOfWorkflow(item.workflowId));
-  const storedSubagents = item.agentLinksConfirmed
-    ? item.subagentWorkflows
-      ?.filter((child) => expectedChildAgentIds.has(agentIdOfWorkflow(child.workflowId)))
-      .map((child) => child.toObject())
-    : undefined;
-  let main;
   try {
-    main = storedSubagents?.length
-      ? { runId: item.runId, workflowStatus: item.temporalStatus }
-      : await pollWorkflow({
-        ...connection,
-        workflowId: item.workflowId,
-        runId: item.runId,
-        followContinuation: !expectedChildAgentIds.size,
-      });
-    const mainFinished = isTerminalWorkflow(main.workflowStatus);
-    if (!expectedChildAgentIds.size) {
-      return {
-        id,
-        ...main,
-        finished: mainFinished,
-        subagentWorkflows: item.subagentWorkflows?.length ? [] : undefined,
-      };
-    }
-    if (!mainFinished && main.workflowStatus !== "WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW") {
-      return { id, ...main };
-    }
-
-    let subagents = storedSubagents;
-    if (!subagents) {
-      const firstRunId = extractWorkflowIds(item.responseBody).runId;
-      const history = await listLinkedSubagents(
-        connection, { workflowId: item.workflowId, runId: main.runId }, expectedChildAgentIds, firstRunId
-      );
-      if (history.nextRunId) {
-        return { id, runId: history.nextRunId, workflowStatus: "WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW" };
-      }
-      subagents = history.linked;
-      const linkedAgentIds = new Set(subagents.map((child) => agentIdOfWorkflow(child.workflowId)));
-      if ([...expectedChildAgentIds].some((agentId) => !linkedAgentIds.has(agentId))) {
-        throw new Error("Temporal has yet to link every configured Agent ID to this file.");
-      }
-      if (subagents.some((child) => !child.runId && !isTerminalWorkflow(child.temporalStatus))) {
-        throw new Error("Temporal has yet to confirm every linked workflow's run.");
-      }
-    }
-
-    const checks = await Promise.allSettled(subagents.map((child) => pollLinkedSubagent(connection, child)));
-    const subagentWorkflows = checks.map((check, index) =>
-      check.status === "fulfilled" ? check.value : subagents[index]
-    );
-    const error = checks.find((check) => check.status === "rejected")?.reason;
-    return {
-      id,
-      ...main,
-      subagentWorkflows,
-      finished: mainFinished && !error && subagentWorkflows.every((child) => isTerminalWorkflow(child.temporalStatus)),
-      error: error ? `Subagent status unconfirmed. ${temporalError(error)}` : undefined,
-    };
+    const status = await pollWorkflow({
+      temporalUrl: server.temporalUrl,
+      atenxionToken: server.atenxionToken,
+      workflowId: item.workflowId,
+      runId: item.runId,
+    });
+    return { id: item._id, ...status };
   } catch (error) {
-    return { id, ...main, error: temporalError(error) };
+    return { id: item._id, error: temporalError(error) };
   }
 }
 
@@ -323,31 +262,25 @@ function applyStatuses(server, results) {
     item.temporalStatus = result.workflowStatus;
     item.runId = result.runId;
     item.polledAt = new Date();
-    if (result.subagentWorkflows) {
-      item.subagentWorkflows = result.subagentWorkflows;
-      item.agentLinksConfirmed = true;
-    }
-    if (!result.finished) continue;
-    const failedSubagent = result.subagentWorkflows?.find((child) => !isSuccessfulWorkflow(child.temporalStatus));
-    item.status = isSuccessfulWorkflow(result.workflowStatus) && !failedSubagent ? "sent" : "failed";
+    if (!isTerminalWorkflow(result.workflowStatus)) continue;
+    item.status = isSuccessfulWorkflow(result.workflowStatus) ? "sent" : "failed";
     if (item.status === "failed") {
-      const state = (failedSubagent?.temporalStatus || result.workflowStatus)
+      const state = result.workflowStatus
         .replace("WORKFLOW_EXECUTION_STATUS_", "").replaceAll("_", " ").toLowerCase();
-      item.error = failedSubagent ? `Subagent workflow ${state}.` : `Temporal workflow ${state}.`;
+      item.error = `Temporal workflow ${state}.`;
     }
   }
 }
 
 async function processServer(jobId, serverId) {
   let temporalReady = false;
-  let latestAgentActivity;
-  let agentCountRequest;
   while (true) {
     const current = await loadJob(jobId);
     const destination = current?.servers.id(serverId);
     if (!destination || destination.items.every((item) => isTerminalItem(item.status))) return;
 
     let accessError;
+    let agentActivity;
     let results = [];
     if (!current.cancelledAt) {
       if (!temporalReady && destination.items.some((item) => item.status === "pending")) {
@@ -358,15 +291,12 @@ async function processServer(jobId, serverId) {
           accessError = temporalError(error);
         }
       }
-      if (!accessError && destination.agentIds?.length) {
-        agentCountRequest ??= readAgentActivity(destination)
-          .then((activity) => { latestAgentActivity = activity; })
-          .finally(() => { agentCountRequest = undefined; });
-      }
       const tracked = destination.items.filter((item) => item.status === "running" && item.workflowId);
-      results = await Promise.all(tracked.map((item) => readItemStatus(destination, item)));
+      [results, agentActivity] = await Promise.all([
+        Promise.all(tracked.map((item) => readItemStatus(destination, item))),
+        !accessError && destination.agentIds?.length ? readAgentActivity(destination) : undefined,
+      ]);
     }
-    const agentActivity = accessError ? undefined : latestAgentActivity;
 
     const step = await withJobLock(jobId, async () => {
       const job = await loadJob(jobId);
@@ -391,7 +321,8 @@ async function processServer(jobId, serverId) {
       if (before !== progressSnapshot(job)) await emitJob(job._id);
       if (server.items.every((item) => isTerminalItem(item.status))) return { stop: true };
 
-      const slots = Math.max(0, maxConcurrentOf(job) - server.items.filter(isInFlight).length);
+      const running = server.agentIds?.length ? agentActivity?.count : server.items.filter(isInFlight).length;
+      const slots = running === undefined ? 0 : Math.max(0, maxConcurrentOf(job) - running);
       const ids = temporalReady
         ? server.items.filter((item) => item.status === "pending").slice(0, slots).map((item) => item._id)
         : [];

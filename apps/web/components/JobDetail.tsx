@@ -245,9 +245,14 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                 </>
               )}
             </div>
-            {selected.error && (
+            {!jobComplete && selectedCounts.waiting > 0 && selected.agentRunningCount !== undefined && (
+              <p className="mb-3 text-sm text-muted">
+                {selected.agentRunningCount} matching Temporal workflows running · limit {job.maxConcurrent ?? job.batchSize}
+              </p>
+            )}
+            {(selected.error || (selectedCounts.waiting > 0 && selected.agentCountError)) && (
               <p className="notice" role="status">
-                {selected.error} The destination will retry its Temporal check.
+                {selected.error || selected.agentCountError} The destination will retry its Temporal check.
               </p>
             )}
             <ul className="divide-y divide-line rounded-md border border-line">
