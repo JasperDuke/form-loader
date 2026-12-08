@@ -5,7 +5,7 @@ async function readError(response: Response) {
   if (response.status === 401) {
     clearAuthToken();
     if (typeof window !== "undefined") {
-      window.location.href = "/login";
+      window.location.href = `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/login`;
     }
     return "Session expired. Please sign in again.";
   }

@@ -18,7 +18,7 @@ export async function request<T>(path: string, method = "GET", data?: unknown): 
   });
   if (response.status === 401) {
     clearAuthToken();
-    window.location.replace("/login");
+    window.location.replace(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/login`);
     throw new Error("Please sign in again.");
   }
   if (response.status === 204) return undefined as T;
