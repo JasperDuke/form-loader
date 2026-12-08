@@ -16,24 +16,6 @@ const WORKFLOW_STATES = [
 ];
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELED", "CANCELLED", "TERMINATED", "TIMED_OUT"]);
 
-const CHILD_OUTCOMES = {
-  childWorkflowExecutionCompletedEventAttributes: "COMPLETED",
-  childWorkflowExecutionFailedEventAttributes: "FAILED",
-  childWorkflowExecutionCanceledEventAttributes: "CANCELED",
-  childWorkflowExecutionTerminatedEventAttributes: "TERMINATED",
-  childWorkflowExecutionTimedOutEventAttributes: "TIMED_OUT",
-  startChildWorkflowExecutionFailedEventAttributes: "FAILED",
-};
-
-const CLOSED_RUN_ATTRIBUTES = [
-  "workflowExecutionCompletedEventAttributes",
-  "workflowExecutionFailedEventAttributes",
-  "workflowExecutionTimedOutEventAttributes",
-  "workflowExecutionContinuedAsNewEventAttributes",
-  "workflowExecutionCanceledEventAttributes",
-  "workflowExecutionTerminatedEventAttributes",
-];
-
 export function agentIdOfWorkflow(workflowId) {
   return workflowId?.match(/^chat-temporal-agent-([a-f0-9]{24})-/i)?.[1]?.toLowerCase();
 }
@@ -90,15 +72,22 @@ export async function countRunningAgentWorkflows({ temporalUrl, atenxionToken, a
     if (!page || typeof page !== "object" || Array.isArray(page)) {
       throw new Error("Temporal did not return a workflow list.");
     }
-    for (const row of page.executions || []) {
-      const { workflowId, runId } = row.execution || {};
+    // An empty protobuf list can be encoded as {}.
+    const rows = page.executions ?? [];
+    if (!Array.isArray(rows) || (page.executions === undefined &&
+        Object.keys(page).some((key) => key !== "nextPageToken"))) {
+      throw new Error("Temporal did not return a workflow list.");
+    }
+    for (const row of rows) {
+      const { workflowId, runId } = row?.execution || {};
+      if (!workflowId) throw new Error("Temporal returned a workflow without an ID.");
       if (configured.has(agentIdOfWorkflow(workflowId))) {
         executions.add(runId ? `${workflowId}/${runId}` : workflowId);
       }
     }
     nextPageToken = page.nextPageToken;
     if (nextPageToken) {
-      if (seenPageTokens.has(nextPageToken) || seenPageTokens.size >= 50) {
+      if (seenPageTokens.has(nextPageToken)) {
         throw new Error("Temporal returned an incomplete workflow list.");
       }
       seenPageTokens.add(nextPageToken);
@@ -138,98 +127,4 @@ export async function pollWorkflow({
     workflowStatus: STATUS_PREFIX + workflow.state,
     runId: workflow.runId || runId,
   };
-}
-
-async function visitClosedHistory(
-  { temporalUrl, atenxionToken, workflowId, runId, namespace },
-  visit,
-  { closeOnly = false, signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS) } = {}
-) {
-  if (!runId) throw new Error("Temporal did not provide the run ID needed to link the subagent.");
-  const query = new URLSearchParams({ "execution.runId": runId, maximumPageSize: "200" });
-  if (closeOnly) query.set("historyEventFilterType", "HISTORY_EVENT_FILTER_TYPE_CLOSE_EVENT");
-  const route = `/workflows/${encodeURIComponent(workflowId)}/history`;
-  const seenPageTokens = new Set();
-  let closed;
-  while (true) {
-    const response = await requestTemporal(temporalUrl, `${route}?${query}`, atenxionToken, signal, namespace);
-    const page = await response.json();
-    const events = page?.history?.events;
-    if (!Array.isArray(events)) throw new Error("Temporal did not return workflow history.");
-    for (const event of events) {
-      visit(event);
-      for (const attribute of CLOSED_RUN_ATTRIBUTES) {
-        if (event[attribute]) {
-          closed = event[attribute];
-          break;
-        }
-      }
-    }
-    const next = page.nextPageToken;
-    if (!next) break;
-    if (seenPageTokens.has(next) || seenPageTokens.size >= 50) {
-      throw new Error("Temporal returned incomplete workflow history.");
-    }
-    seenPageTokens.add(next);
-    query.set("nextPageToken", next);
-  }
-  if (!closed) throw new Error("Temporal has yet to confirm the workflow's closing event.");
-  return closed.newExecutionRunId;
-}
-
-function recordChildEvent(event, expectedAgentIds, children) {
-  const initiated = event.startChildWorkflowExecutionInitiatedEventAttributes;
-  if (initiated && expectedAgentIds.has(agentIdOfWorkflow(initiated.workflowId))) {
-    children.set(String(event.eventId), { workflowId: initiated.workflowId, namespace: initiated.namespace });
-    return;
-  }
-
-  const started = event.childWorkflowExecutionStartedEventAttributes;
-  const outcome = Object.keys(CHILD_OUTCOMES).find((key) => event[key]);
-  const attributes = started || (outcome && event[outcome]);
-  const child = children.get(String(attributes?.initiatedEventId));
-  if (!child) return;
-  child.namespace = attributes.namespace || child.namespace;
-  if (attributes.workflowExecution?.runId) child.runId = attributes.workflowExecution.runId;
-  if (outcome) child.temporalStatus = STATUS_PREFIX + CHILD_OUTCOMES[outcome];
-}
-
-export async function listLinkedSubagents(connection, root, expectedAgentIds, firstRunId) {
-  const linked = [];
-  const visitedRuns = new Set();
-  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  let runId = root.runId;
-  do {
-    if (visitedRuns.has(runId) || visitedRuns.size >= 50) {
-      throw new Error("Temporal returned an incomplete workflow run chain.");
-    }
-    visitedRuns.add(runId);
-    const children = new Map();
-    let previousRunId;
-    const nextRunId = await visitClosedHistory({ ...connection, ...root, runId }, (event) => {
-      previousRunId ||= event.workflowExecutionStartedEventAttributes?.continuedExecutionRunId;
-      recordChildEvent(event, expectedAgentIds, children);
-    }, { signal });
-    if (runId === root.runId && nextRunId) return { nextRunId };
-    linked.push(...children.values());
-    if (runId === firstRunId) break;
-    if (!previousRunId && firstRunId) {
-      throw new Error("Temporal could not link the main workflow to its original run.");
-    }
-    runId = previousRunId;
-  } while (runId);
-  return { linked };
-}
-
-export async function pollLinkedSubagent(connection, child) {
-  if (isTerminalWorkflow(child.temporalStatus)) return child;
-  const reference = { ...connection, ...child };
-  const workflow = await pollWorkflow({ ...reference, followContinuation: false });
-  if (isTerminalWorkflow(workflow.workflowStatus) || workflow.workflowStatus === STATUS_PREFIX + "CONTINUED_AS_NEW") {
-    const nextRunId = await visitClosedHistory({ ...reference, runId: workflow.runId }, () => {}, { closeOnly: true });
-    if (nextRunId) {
-      return { ...child, runId: nextRunId, temporalStatus: STATUS_PREFIX + "CONTINUED_AS_NEW" };
-    }
-  }
-  return { ...child, runId: workflow.runId, temporalStatus: workflow.workflowStatus };
 }

@@ -132,9 +132,11 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   const messages = [],
     triggers = [];
   const blockedTemporalDestinations = new Set();
+  let failNextCountPage = false;
   const firstAgentId = "0123456789abcdef01234567";
   const secondAgentId = "abcdef0123456789abcdef01";
   const otherAgentId = "fedcba9876543210fedcba98";
+  const separatePanelAgent = "a".repeat(24);
   const workflows = new Map();
   const workflowReads = new Map();
   const envelope = { reject: false };
@@ -154,51 +156,27 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
         const executions = Array.from(workflows)
           .filter(([, workflow]) => workflow.destination === destination && workflow.state === "RUNNING")
           .map(([workflowId, workflow]) => ({ execution: { workflowId, runId: workflow.runId } }));
-        if (destination === "gated" && executions.length > 1) {
+        if (["gated", "counted"].includes(destination) && executions.length > 1) {
           const next = url.searchParams.has("nextPageToken");
+          if (next && failNextCountPage) {
+            res.statusCode = 503;
+            return res.end(JSON.stringify({ message: "Visibility unavailable" }));
+          }
           return res.end(JSON.stringify(next
             ? { executions: executions.slice(1) }
             : { executions: executions.slice(0, 1), nextPageToken: "page-two" }));
         }
         return res.end(JSON.stringify({ executions }));
       }
-      const isHistory = url.pathname.endsWith("/history");
-      const workflowId = decodeURIComponent(url.pathname.split("/").at(isHistory ? -2 : -1));
+      if (url.pathname.endsWith("/history")) {
+        res.statusCode = 403;
+        return res.end('{"message":"History unavailable"}');
+      }
+      const workflowId = decodeURIComponent(url.pathname.split("/").at(-1));
       const workflow = workflows.get(workflowId);
       if (!workflow || url.searchParams.get("execution.runId") !== workflow.runId) {
         res.statusCode = 404;
         return res.end('{"message":"Wrong workflow or run ID"}');
-      }
-      if (isHistory) {
-        if (workflow.historyUnavailable) {
-          res.statusCode = 403;
-          return res.end('{"message":"History unavailable"}');
-        }
-        const close = workflow.state === "FAILED"
-          ? { workflowExecutionFailedEventAttributes: {} }
-          : { workflowExecutionCompletedEventAttributes: {} };
-        if (!workflow.children?.length || workflow.hideChild) {
-          return res.end(JSON.stringify({ history: { events: [close] } }));
-        }
-        if (!url.searchParams.has("nextPageToken")) {
-          return res.end(JSON.stringify({
-            history: { events: workflow.children.map((childId, index) => ({
-              eventId: String(index + 2),
-              startChildWorkflowExecutionInitiatedEventAttributes: {
-                workflowId: childId, namespace: "default",
-              },
-            })) },
-            nextPageToken: "child-start-page",
-          }));
-        }
-        return res.end(JSON.stringify({
-          history: { events: [...workflow.children.map((childId, index) => ({
-            childWorkflowExecutionStartedEventAttributes: {
-              initiatedEventId: String(index + 2),
-              workflowExecution: { workflowId: childId, runId: workflows.get(childId).runId },
-            },
-          })), close] },
-        }));
       }
       workflowReads.set(workflowId, (workflowReads.get(workflowId) || 0) + 1);
       return res.end(JSON.stringify({
@@ -211,21 +189,14 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const payload = JSON.parse(raw);
-    const workflowId = "chat-temporal-agent-" + firstAgentId + "-" + payload.event_id;
+    const agentId = req.headers.authorization === "test-separate-agent" ? separatePanelAgent : firstAgentId;
+    const workflowId = "chat-temporal-agent-" + agentId + "-" + payload.event_id;
     const runId = "run-" + payload.event_id;
     const destination = url.pathname.split("/")[1];
-    const state = ["rolling", "paired", "multi-paired"].includes(destination) ? "RUNNING" : "COMPLETED";
+    const state = ["rolling", "counted"].includes(destination) ? "RUNNING" : "COMPLETED";
     const workflow = { state, runId, destination };
-    if (destination === "paired" || destination === "multi-paired") {
-      const childAgents = destination === "paired" ? [secondAgentId] : [secondAgentId, otherAgentId, firstAgentId];
-      workflow.children = childAgents.map((agentId) => {
-        const childId = "chat-temporal-agent-" + agentId + "-child-" + payload.event_id;
-        workflows.set(childId, { state, runId: "child-run-" + childId, destination });
-        return childId;
-      });
-    }
     workflows.set(workflowId, workflow);
-    triggers.push({ url: req.url, payload, workflowId });
+    triggers.push({ url: req.url, method: req.method, authorization: req.headers.authorization, payload, workflowId });
     res.end(JSON.stringify({ workflowId, runId }));
   });
   t.after(async () => {
@@ -604,7 +575,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
         .getByRole("heading", { name: "Customer intake · Destinations" })
         .waitFor();
       await page.getByLabel("Atenxion Backend URL").fill(remoteUrl + "/intake");
-      await page.getByLabel("Temporal URL").fill(remoteUrl);
+      await page.getByLabel("Temporal URL").fill(remoteUrl + "/intake");
       assert.equal(await page.getByLabel("Agent-wide limit", { exact: true }).count(), 0);
       assert.equal(await page.getByLabel("Subagent to wait for", { exact: true }).count(), 0);
       await page.getByLabel("Atenxion Token").fill("test-destination");
@@ -618,9 +589,14 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Team members" }).click();
       await page.getByText("alice@example.test", { exact: true }).waitFor();
+      const memberEmail = "intake-member@example.test";
+      await page.getByLabel("Email address").fill(memberEmail);
+      await page.getByRole("button", { name: "Send invitation" }).click();
+      await page.getByText("Invitation sent to " + memberEmail + ".", { exact: true }).waitFor();
+      const memberPassword = messages.at(-1).match(/Temporary password: ([\w-]+)/)[1];
       await page.getByRole("button", { name: "Sign out" }).click();
-      await page.getByLabel("Email", { exact: true }).fill("alice@example.test");
-      await page.getByLabel("Password", { exact: true }).fill("Member-password-123");
+      await page.getByLabel("Email", { exact: true }).fill(memberEmail);
+      await page.getByLabel("Password", { exact: true }).fill(memberPassword);
       await page.getByRole("button", { name: "Sign in" }).click();
       await page.getByRole("button", { name: "Open Customer intake" }).click();
       assert.equal(await page.getByLabel("Job description", { exact: false }).count(), 0);
@@ -638,9 +614,23 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       await page.getByRole("button", { name: "Submit to Customer intake" }).click();
       assert.equal(Object.hasOwn((await dispatchRequest).postDataJSON(), "jobDescription"), false);
       await page.getByText("Flow.pdf", { exact: true }).first().waitFor();
-      await eventually(() =>
-        triggers.some((e) => e.url.startsWith("/intake/") && e.payload.source === "customer")
-      );
+      const intakeTriggers = () => triggers.filter((entry) => entry.url.startsWith("/intake/"));
+      await eventually(() => intakeTriggers().length > 0);
+      const [intakeTrigger] = intakeTriggers();
+      assert.equal(intakeTrigger.url, "/intake/api/trigger/agent-trigger");
+      assert.equal(intakeTrigger.method, "POST");
+      assert.equal(intakeTrigger.authorization, "test-destination");
+      assert.equal(intakeTrigger.payload.source, "customer");
+      assert.deepEqual(intakeTrigger.payload.file_urls, intakeTrigger.payload.attachments);
+      assert.equal(intakeTrigger.payload.file_urls.length, 1);
+      const publicFile = new URL(intakeTrigger.payload.file_urls[0]);
+      assert.equal(publicFile.origin, base);
+      assert.match(publicFile.pathname, /^\/files\/\d{6}\/Flow-\d+\.pdf$/);
+      const publicResponse = await fetch(publicFile);
+      assert.equal(publicResponse.status, 200);
+      assert.equal(await publicResponse.text(), "browser fixture");
+      await page.getByText("Completed", { exact: true }).first().waitFor();
+      assert.equal(intakeTriggers().length, 1);
       const downloadReady = page.waitForEvent("download");
       await page.getByRole("button", { name: "Download", exact: true }).first().click();
       assert.equal((await downloadReady).suggestedFilename(), "Flow.pdf");
@@ -689,6 +679,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   const rollingPanel = (await call("/panels", admin, "POST", { name: "Rolling test" }, 201)).panel;
   await call("/config?panelId=" + rollingPanel.id, admin, "PUT", {
     ...config(["rolling"]),
+    servers: [{ ...destination("rolling"), agentIds: [] }],
     maxConcurrent: 3,
   });
   const submissions = await Promise.all([alice, bob].map(async (token) => {
@@ -712,10 +703,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   await eventually(() =>
     [...first.sent(), ...second.sent()].every((trigger) => workflowReads.has(trigger.workflowId))
   );
-  await eventually(async () =>
-    (await first.getJob()).servers[0].agentRunningCount === 6 &&
-    (await second.getJob()).servers[0].agentRunningCount === 6
-  );
+
   const workflow = (trigger) => workflows.get(trigger.workflowId);
   workflow(first.sent()[0]).state = "COMPLETED";
   await waitForCounts(4, 3);
@@ -740,7 +728,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   await finish(second);
   await eventually(async () => (await second.getJob()).status === "partial");
   assert.equal(new Set([...first.sent(), ...second.sent()].map((trigger) => trigger.workflowId)).size, 20);
-  t.diagnostic("Verified two simultaneous 10-file submissions each maintain three independent workflow slots.");
+  t.diagnostic("Verified independent per-submission file slots when agent IDs are empty.");
 
   const gatedPanel = (await call("/panels", admin, "POST", { name: "Legacy settings test" }, 201)).panel;
   await call("/config?panelId=" + gatedPanel.id, admin, "PUT", config(["gated"]));
@@ -763,118 +751,75 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   await eventually(async () => (await call("/jobs/" + gateJob._id, alice)).job.status === "completed");
   assert.equal(triggers.filter(({ url }) => url.startsWith("/gated/")).length, 1);
   assert.equal((await call("/jobs/" + gateJob._id, alice)).job.servers[0].agentRunningCount, 1);
-  t.diagnostic("Verified a legacy saved agent-wide limit does not pause dispatch and the main workflow covers its listed Agent ID.");
+  t.diagnostic("Verified one matching external workflow leaves one slot at a configured limit of two.");
 
-  const pairedPanel = (await call("/panels", admin, "POST", { name: "Paired workflows" }, 201)).panel;
-  const pairedConfig = {
-    ...config(["paired"]),
-    maxConcurrent: 3,
-    servers: [{ ...destination("paired"), agentIds: [firstAgentId, secondAgentId] }],
-  };
-  const pairedSettings = await call("/config?panelId=" + pairedPanel.id, admin, "PUT", pairedConfig);
-  assert.deepEqual(pairedSettings.config.servers[0].agentIds, [firstAgentId, secondAgentId]);
-  const pairedFiles = await Promise.all(
-    Array.from({ length: 4 }, (_, index) => upload(alice, pairedPanel.id, "paired file " + index))
-  );
-  const { job: pairedJob } = await call("/analyze", alice, "POST", {
-    panelId: pairedPanel.id,
-    fileIds: pairedFiles.map((file) => file._id),
+  const countedPanel = (await call("/panels", admin, "POST", { name: "Counted agents" }, 201)).panel;
+  const fourthAgentId = "123456789abcdef012345678";
+  await call("/config?panelId=" + countedPanel.id, admin, "PUT", {
+    ...config(["counted"]),
+    maxConcurrent: 1,
+    servers: [{ ...destination("counted"), agentIds: [firstAgentId, secondAgentId, otherAgentId, fourthAgentId] }],
+  });
+  const files = await Promise.all([1, 2, 3].map(i => upload(alice, countedPanel.id, "counted " + i)));
+  const { job: countedJob } = await call("/analyze", alice, "POST", {
+    panelId: countedPanel.id, fileIds: files.map(file => file._id),
   }, 201);
-  const pairedTriggers = () => triggers.filter(({ url }) => url.startsWith("/paired/"));
-  const jobDestination = async () => (await call("/jobs/" + pairedJob._id, alice)).job.servers[0];
-  await eventually(async () => pairedTriggers().length === 3 && (await jobDestination()).agentRunningCount === 6);
-  const firstPair = workflow(pairedTriggers()[0]);
-  const firstChild = firstPair.children[0];
-  const firstItem = async () =>
-    (await jobDestination()).items.find((item) => item.workflowId === pairedTriggers()[0].workflowId);
-
-  firstPair.hideChild = true;
-  firstPair.state = "COMPLETED";
-  await eventually(async () => /link every configured Agent ID/.test((await firstItem())?.error || ""));
-  assert.equal(pairedTriggers().length, 3);
-  firstPair.hideChild = false;
-  await eventually(async () =>
-    (await firstItem())?.subagentWorkflows?.[0]?.temporalStatus === "WORKFLOW_EXECUTION_STATUS_RUNNING"
+  const sent = () => triggers.filter(trigger =>
+    trigger.url.startsWith("/counted/") && trigger.authorization === "test-destination"
   );
-  assert.equal((await firstItem()).status, "running");
-  assert.equal(pairedTriggers().length, 3);
+  const getJob = async () => (await call("/jobs/" + countedJob._id, alice)).job;
+  await eventually(async () => sent().length === 1 && (await getJob()).servers[0].agentRunningCount === 1);
 
-  const readsBeforeRestart = workflowReads.get(firstChild);
+  // The subagent has no parent link. A different panel's agent on the same server is also active.
+  function runningAgent(agentId) {
+    const id = "chat-temporal-agent-" + agentId + "-independent";
+    const run = { runId: id + "-run", state: "RUNNING", destination: "counted" };
+    workflows.set(id, run);
+    return run;
+  }
+  const separatePanel = (await call("/panels", admin, "POST", { name: "Separate agent" }, 201)).panel;
+  await call("/config?panelId=" + separatePanel.id, admin, "PUT", {
+    ...config(["counted"]),
+    maxConcurrent: 1,
+    servers: [{ ...destination("counted"), atenxionToken: "test-separate-agent", agentIds: [separatePanelAgent] }],
+  });
+  const separateFile = await upload(bob, separatePanel.id, "second panel");
+  const { job: separateJob } = await submit(bob, separatePanel.id, separateFile);
+  const separateTrigger = () => triggers.find(trigger => trigger.payload.file_urls[0] === separateFile.publicUrl);
+  await eventually(separateTrigger);
+  assert.equal(separateTrigger().url, sent()[0].url);
+  assert.equal(separateTrigger().authorization, "test-separate-agent");
+  const unrelated = workflow(separateTrigger());
+  const subagent = runningAgent(secondAgentId);
+  workflow(sent()[0]).state = "COMPLETED";
+  await eventually(async () => {
+    const server = (await getJob()).servers[0];
+    return server.items[0].status === "sent" && server.agentRunningCount === 1;
+  });
+  assert.equal(sent().length, 1);
+
+  // A failed second page must never allow dispatch from a partial or previous count.
+  failNextCountPage = true;
   await api.stop();
   api = startApi();
   await apiReady();
-  try {
-    await eventually(() => workflowReads.get(firstChild) > readsBeforeRestart);
-  } catch (error) {
-    const { job } = await call("/jobs/" + pairedJob._id, alice);
-    const item = await firstItem();
-    t.diagnostic(JSON.stringify({
-      resumedJobState: job.status,
-      fileState: item?.status,
-      error: item?.error,
-      readsBeforeRestart,
-      currentReads: workflowReads.get(firstChild),
-      apiLogs: api.logs(),
-    }));
-    throw error;
-  }
-  assert.equal(pairedTriggers().length, 3);
-  workflows.get(firstChild).state = "COMPLETED";
-  await eventually(() => pairedTriggers().length === 4);
-  assert.equal((await firstItem()).status, "sent");
-  await eventually(async () =>
-    (await jobDestination()).items.filter((item) => item.status === "running").length === 3
-  );
-  const remaining = pairedTriggers().slice(1);
-  for (const trigger of remaining) {
-    const main = workflow(trigger);
-    main.state = "COMPLETED";
-    workflows.get(main.children[0]).state = "COMPLETED";
-  }
-  workflows.get(workflow(remaining.at(-1)).children[0]).state = "FAILED";
-  await eventually(() =>
-    call("/jobs/" + pairedJob._id, alice).then(({ job }) => job.status === "partial")
-  );
-  assert.ok((await jobDestination()).items.some((item) => item.error === "Subagent workflow failed."));
-  t.diagnostic("Verified three files can use six workflows and a fourth dispatches only after both workflows for one file finish.");
-
-  async function submitMultiAgent(agentIds) {
-    await call("/config?panelId=" + pairedPanel.id, admin, "PUT", {
-      ...config(["multi-paired"]),
-      servers: [{ ...destination("multi-paired"), agentIds }],
-    });
-    const file = await upload(alice, pairedPanel.id, "multiple workflows");
-    const { job } = await submit(alice, pairedPanel.id, file);
-    const findTrigger = () => triggers.find((trigger) => trigger.payload.file_urls[0] === file.publicUrl);
-    await eventually(findTrigger);
-    return {
-      main: workflow(findTrigger()),
-      getJob: async () => (await call("/jobs/" + job._id, alice)).job,
-    };
-  }
-  const multiple = await submitMultiAgent([firstAgentId, secondAgentId, otherAgentId]);
-  multiple.main.state = "COMPLETED";
-  workflows.get(multiple.main.children[0]).state = "COMPLETED";
-  await eventually(async () => {
-    const item = (await multiple.getJob()).servers[0].items[0];
-    return item.status === "running" && item.subagentWorkflows?.length === 2 &&
-      item.subagentWorkflows.some((child) => child.temporalStatus === "WORKFLOW_EXECUTION_STATUS_COMPLETED");
-  });
-  workflows.get(multiple.main.children[1]).state = "COMPLETED";
-  await eventually(async () => (await multiple.getJob()).status === "completed");
-  assert.equal(workflows.get(multiple.main.children[2]).state, "RUNNING");
-
-  const mainMatches = await submitMultiAgent([firstAgentId]);
-  mainMatches.main.historyUnavailable = true;
-  mainMatches.main.state = "COMPLETED";
-  await eventually(async () => (await mainMatches.getJob()).status === "completed");
-  assert.ok(mainMatches.main.children.every((childId) => workflows.get(childId).state === "RUNNING"));
-  assert.equal((await mainMatches.getJob()).servers[0].items[0].subagentWorkflows, undefined);
-
-  const mainOnly = await submitMultiAgent([]);
-  mainOnly.main.state = "COMPLETED";
-  await eventually(async () => (await mainOnly.getJob()).status === "completed");
-  assert.ok(mainOnly.main.children.every((childId) => workflows.get(childId).state === "RUNNING"));
-  assert.equal((await mainOnly.getJob()).servers[0].items[0].subagentWorkflows, undefined);
-  t.diagnostic("Verified the main workflow covers its own Agent ID without child history access and waits for every other listed agent.");
+  await eventually(async () => (await getJob()).servers[0].agentCountError?.includes("503"));
+  assert.equal(sent().length, 1);
+  failNextCountPage = false;
+  await eventually(async () => (await getJob()).servers[0].agentRunningCount === 1);
+  assert.equal(sent().length, 1);
+  subagent.state = "COMPLETED";
+  await eventually(() => sent().length === 2);
+  await eventually(async () => (await getJob()).servers[0].agentRunningCount === 1);
+  assert.equal(sent().length, 2);
+  workflow(sent()[1]).state = "FAILED";
+  await eventually(() => sent().length === 3);
+  workflow(sent()[2]).state = "COMPLETED";
+  await eventually(async () => (await getJob()).status === "partial");
+  assert.equal(unrelated.state, "RUNNING");
+  unrelated.state = "COMPLETED";
+  await eventually(async () => (await call("/jobs/" + separateJob._id, bob)).job.status === "completed");
+  assert.deepEqual((await getJob()).servers[0].items.map(item => item.status), ["sent", "failed", "sent"]);
+  assert.deepEqual(sent().map(trigger => trigger.payload.file_urls[0]), files.map(file => file.publicUrl));
+  t.diagnostic("Verified three files with four configured agent IDs and one slot, including an independent subagent, restart, and visibility outage.");
 });

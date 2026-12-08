@@ -58,7 +58,6 @@ export type DispatchItem = {
   workflowId?: string;
   runId?: string;
   temporalStatus?: string;
-  subagentWorkflows?: { temporalStatus?: string }[];
   polledAt?: string;
   sentAt?: string;
   responseStatus?: number;
@@ -72,6 +71,8 @@ export type ServerRun = {
   temporalUrl: string;
   status: string;
   error?: string;
+  agentRunningCount?: number;
+  agentCountError?: string;
   items: DispatchItem[];
 };
 
@@ -239,9 +240,6 @@ export function itemStatusLabel(item: DispatchItem) {
   if (normalized === "failed") return "failed";
   if (normalized === "cancelled") return "cancelled";
   if (normalized === "sending") return "sending";
-  if (normalized === "running" && item.subagentWorkflows?.length && !item.error) {
-    return "Waiting for linked workflows";
-  }
   if (normalized === "running") return item.error ? "Status unconfirmed" : "running";
   if (normalized === "pending") return "waiting";
   return normalized;
