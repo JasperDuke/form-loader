@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getAuthToken, login } from "@/lib/auth";
+import { BRAND_LOGO } from "@/lib/brand";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -55,7 +56,7 @@ export default function LoginPage() {
       <div className="login-form">
         <div className="mb-6 flex flex-col items-center text-center">
           <Image
-            src="/ram-logo.jpg"
+            src={BRAND_LOGO}
             alt="RAM"
             width={200}
             height={64}
