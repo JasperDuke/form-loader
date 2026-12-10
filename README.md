@@ -13,6 +13,8 @@ When hosting the web app under a path such as `/form-builder`, set `NEXT_PUBLIC_
 
 ## Invitations and panels
 
+Set `NEXT_PUBLIC_TEMPORAL_UI_URL` in `apps/web/.env.local` to enable **Trace** links. Use the browser-facing Temporal Web UI base URL, including any proxy path. Restart the web app after setting it. The API polls using the panel's Temporal URL.
+
 Configure `PORTAL_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, and the relay credentials in `SMTP_USER` and `SMTP_PASSWORD`. Use `SMTP_SECURE=true` for implicit TLS, typically port 465. Restart the API after changing its environment.
 
 Use **Team members** to invite a user or resend a pending invitation. The emailed password has no expiry. Users can keep using it or change it in **My account**. Resending a pending invitation replaces the emailed password. Signing in accepts the invitation. Delivery failures appear in the directory.

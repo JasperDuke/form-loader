@@ -259,7 +259,6 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                 <ItemRow
                   key={item._id}
                   item={item}
-                  temporalUrl={selected.temporalUrl}
                   filesRemoved={Boolean(job.filesDeleted)}
                   onPreview={(file) => setPreview(file)}
                 />
@@ -278,17 +277,15 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
 
 function ItemRow({
   item,
-  temporalUrl,
   filesRemoved,
   onPreview,
 }: {
   item: DispatchItem;
-  temporalUrl: string;
   filesRemoved: boolean;
   onPreview: (file: FileRecord) => void;
 }) {
   const file = item.file || item.files?.[0];
-  const traceUrl = temporalTraceUrl(temporalUrl, item);
+  const traceUrl = temporalTraceUrl(item);
   const live =
     item.status === "sending" ||
     item.status === "pending" ||
