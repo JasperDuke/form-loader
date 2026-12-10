@@ -122,6 +122,18 @@ export function normalizeAtenxionUrl(url: string) {
   return url.trim().replace(/\/+$/, "");
 }
 
+export function temporalTraceUrl(temporalUrl: string, { workflowId, runId }: DispatchItem) {
+  if (!workflowId || !runId) return null;
+  try {
+    const url = new URL(temporalUrl);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    const base = url.origin + url.pathname.replace(/\/+$/, "");
+    return `${base}/namespaces/default/workflows/${encodeURIComponent(workflowId)}/${encodeURIComponent(runId)}/timeline`;
+  } catch {
+    return null;
+  }
+}
+
 export function isActiveStatus(status: JobStatus) {
   return status === "queued" || status === "sending" || status === "waiting";
 }

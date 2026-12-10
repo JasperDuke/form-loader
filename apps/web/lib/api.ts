@@ -1,11 +1,10 @@
-import { authHeaders, clearAuthToken } from "./auth";
+import { authHeaders, redirectToLogin } from "./auth";
 import { apiBase, type FileRecord, type JobRecord } from "./types";
 
 async function readError(response: Response) {
   if (response.status === 401) {
-    clearAuthToken();
     if (typeof window !== "undefined") {
-      window.location.href = `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/login`;
+      redirectToLogin();
     }
     return "Session expired. Please sign in again.";
   }

@@ -7,6 +7,8 @@ The portal sends document links to the destinations configured for each named pa
 1. Copy `apps/api/.env.example` to `apps/api/.env` and `apps/web/.env.example` to `apps/web/.env.local`. Preserve existing settings when upgrading.
 2. Set `PUBLIC_API_URL` to the API's externally reachable HTTPS origin for remote agents. Set `NEXT_PUBLIC_API_URL` to the API origin reachable from each user's browser.
 3. With MongoDB running, run `npm ci` followed by `npm run dev`. Alternatively, run `docker compose up --build`. Compose reads the API environment file and uses its own MongoDB service. Set the Compose variable `NEXT_PUBLIC_API_URL` when serving the web container outside localhost.
+
+When hosting the web app under a path such as `/form-builder`, set `NEXT_PUBLIC_BASE_PATH=/form-builder` before building the web app. Docker Compose forwards this variable as a build argument. The reverse proxy should forward requests with the prefix intact.
 4. Sign in with the default administrator account, `system@atenxion.ai`. Set `BOOTSTRAP_ADMIN_PASSWORD` before first startup to choose the initial password. Existing database accounts retain their saved password. After sign-in, the portal opens the panel directory. You can change your password anytime in **My account**.
 
 ## Invitations and panels

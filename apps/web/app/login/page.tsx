@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getAuthToken, login } from "@/lib/auth";
 import { BRAND_LOGO } from "@/lib/brand";
+import { PasswordInput } from "@/components/PasswordInput";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -36,9 +37,6 @@ export default function LoginPage() {
   return (
     <div className="login-layout">
       <aside className="login-brand">
-        <div className="login-mark" aria-hidden="true">
-          RAM
-        </div>
         <div>
           <p>Document operations</p>
           <h2>
@@ -76,21 +74,22 @@ export default function LoginPage() {
               disabled={!ready || busy}
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="mt-1 w-full rounded-md border border-line px-3 py-2 text-sm outline-none focus:border-ink"
+              className="mt-1 w-full rounded-md border border-line px-3 py-2 text-sm"
             />
           </label>
-          <label className="block">
-            <span className="text-xs uppercase tracking-[0.16em] text-muted">Password</span>
-            <input
-              type="password"
+          <div>
+            <label htmlFor="login-password" className="block text-xs uppercase tracking-[0.16em] text-muted">Password</label>
+            <PasswordInput
+              id="login-password"
+              fieldLabel="Password"
               autoComplete="current-password"
               required
               disabled={!ready || busy}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="mt-1 w-full rounded-md border border-line px-3 py-2 text-sm outline-none focus:border-ink"
+              className="w-full rounded-md border border-line px-3 py-2 text-sm"
             />
-          </label>
+          </div>
           {error ? <p className="rounded-md border border-ink px-3 py-2 text-sm">{error}</p> : null}
           <button
             type="submit"

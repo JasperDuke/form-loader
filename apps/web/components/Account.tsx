@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { clearAuthToken, setAuthToken } from "@/lib/auth";
+import { redirectToLogin, setAuthToken } from "@/lib/auth";
 import { request } from "@/lib/workspace";
+import { PasswordInput } from "./PasswordInput";
 
 export function SignOut() {
   const [error, setError] = useState("");
@@ -13,8 +14,7 @@ export function SignOut() {
         onClick={async () => {
           try {
             await request("/auth/logout", "POST");
-            clearAuthToken();
-            location.replace("/login");
+            redirectToLogin();
           } catch {
             setError("Could not sign out. Please retry.");
           }
@@ -30,6 +30,7 @@ export function SignOut() {
 export function PasswordForm() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [passwordVersion, setPasswordVersion] = useState(0);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -47,7 +48,7 @@ export function PasswordForm() {
         { currentPassword: data.get("current"), password: data.get("password") }
       );
       setAuthToken(token);
-      form.reset();
+      setPasswordVersion((version) => version + 1);
       setMessage("Password updated.");
       window.dispatchEvent(new Event("session-renewed"));
     } catch (error) {
@@ -57,27 +58,29 @@ export function PasswordForm() {
     }
   }
   return (
-    <form className="form-stack" onSubmit={submit}>
-      <label>
-        Current password
-        <input name="current" type="password" autoComplete="current-password" required />
-      </label>
-      <label>
-        New password
-        <input
+    <form className="form-stack" onSubmit={submit} key={passwordVersion}>
+      <div>
+        <label htmlFor="current-password">Current password</label>
+        <PasswordInput id="current-password" fieldLabel="Current password" name="current" autoComplete="current-password" required />
+      </div>
+      <div>
+        <label htmlFor="new-password">New password</label>
+        <PasswordInput
+          id="new-password"
+          fieldLabel="New password"
           name="password"
-          type="password"
           autoComplete="new-password"
           minLength={10}
           maxLength={256}
+          aria-describedby="new-password-help"
           required
         />
-        <small>At least 10 characters.</small>
-      </label>
-      <label>
-        Confirm new password
-        <input name="confirm" type="password" autoComplete="new-password" required />
-      </label>
+        <small id="new-password-help">At least 10 characters.</small>
+      </div>
+      <div>
+        <label htmlFor="confirm-password">Confirm new password</label>
+        <PasswordInput id="confirm-password" fieldLabel="Confirm new password" name="confirm" autoComplete="new-password" required />
+      </div>
       {message && (
         <p role="status" className="notice">
           {message}

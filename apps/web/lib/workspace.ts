@@ -1,5 +1,5 @@
 import { apiBase } from "./types";
-import { authHeaders, clearAuthToken } from "./auth";
+import { authHeaders, redirectToLogin } from "./auth";
 
 export type Account = {
   id: string;
@@ -17,8 +17,7 @@ export async function request<T>(path: string, method = "GET", data?: unknown): 
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (response.status === 401) {
-    clearAuthToken();
-    window.location.replace(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/login`);
+    redirectToLogin();
     throw new Error("Please sign in again.");
   }
   if (response.status === 204) return undefined as T;

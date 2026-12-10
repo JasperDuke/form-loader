@@ -532,6 +532,35 @@ button:disabled {
 .form-stack .action {
   justify-self: start;
 }
+.password-input {
+  position: relative;
+  margin-top: 4px;
+}
+.password-input input {
+  display: block;
+  width: 100%;
+  padding-inline-end: 46px;
+}
+.password-toggle {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.password-toggle:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.password-toggle svg {
+  width: 19px;
+  height: 19px;
+}
 .inline-form {
   display: flex;
   align-items: flex-end;
@@ -628,10 +657,8 @@ button:disabled {
   justify-content: space-between;
   padding: clamp(32px, 6vw, 90px);
 }
-.login-mark {
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  font-size: 20px;
+.login-brand > div:first-child {
+  margin-block: auto;
 }
 .login-brand h2 {
   font-size: clamp(43px, 5.2vw, 80px);
@@ -669,6 +696,18 @@ button:disabled {
 .login-form h1 {
   font-size: 32px;
   font-weight: 650;
+}
+.login-form input:focus {
+  outline: none !important;
+}
+.login-form input:focus-visible {
+  border-color: #78939d;
+}
+@media (forced-colors: active) {
+  .login-form input:focus-visible {
+    outline: 1px solid Highlight !important;
+    outline-offset: 2px;
+  }
 }
 @media (max-width: 800px) {
   .workspace {

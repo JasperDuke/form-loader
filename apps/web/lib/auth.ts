@@ -13,6 +13,11 @@ export function clearAuthToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+export function redirectToLogin() {
+  clearAuthToken();
+  window.location.replace(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/login`);
+}
+
 export function authHeaders(extra?: HeadersInit): HeadersInit {
   const token = getAuthToken();
   return {

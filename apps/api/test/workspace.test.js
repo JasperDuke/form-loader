@@ -212,9 +212,10 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
     for await (const chunk of req) raw += chunk;
     const payload = JSON.parse(raw);
     const agentId = req.headers.authorization === "test-separate-agent" ? separatePanelAgent : firstAgentId;
-    const workflowId = "chat-temporal-agent-" + agentId + "-" + payload.event_id;
-    const runId = "run-" + payload.event_id;
     const destination = url.pathname.split("/")[1];
+    const workflowAgent = destination === "intake" ? "RAM Financial for Scanned Documents" : agentId;
+    const workflowId = "chat-temporal-agent-" + workflowAgent + "-" + payload.event_id;
+    const runId = "run-" + payload.event_id;
     const state = ["rolling", "counted"].includes(destination) ? "RUNNING" : "COMPLETED";
     const workflow = { state, runId, destination };
     workflows.set(workflowId, workflow);
@@ -553,7 +554,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       cwd: webDir,
       env: { ...process.env, NEXT_PUBLIC_API_URL: base },
     });
-    const url = "http://127.0.0.1:" + port;
+    const url = "http://127.0.0.1:" + port + (process.env.NEXT_PUBLIC_BASE_PATH || "");
     await eventually(async () => {
       web.check();
       return (await fetch(url + "/login")).ok;
@@ -584,9 +585,19 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       }
     };
     try {
-      await page.goto(url + "/login");
+      await page.goto(url);
+      await page.waitForURL(url + "/login");
+      await page.getByRole("heading", { name: "Sign in" }).waitFor();
+      assert.equal(await page.locator(".login-brand").getByText("RAM", { exact: true }).count(), 0);
+      assert.equal(await page.evaluate(() => document.activeElement instanceof HTMLInputElement), false);
       await page.getByLabel("Email", { exact: true }).fill(email);
-      await page.getByLabel("Password", { exact: true }).fill("New-admin-test-password");
+      const password = page.getByLabel("Password", { exact: true });
+      await password.fill("New-admin-test-password");
+      assert.equal(await password.evaluate((input) => getComputedStyle(input).outlineStyle), "none");
+      await page.getByRole("button", { name: "Show password", exact: true }).click();
+      assert.equal(await password.getAttribute("type"), "text");
+      await page.getByRole("button", { name: "Hide password", exact: true }).click();
+      assert.equal(await password.getAttribute("type"), "password");
       await page.getByRole("button", { name: "Sign in" }).click();
       await page.getByRole("button", { name: "Open Contracts" }).waitFor();
       await screenshot("panels-desktop");
@@ -623,6 +634,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       await page.getByText("Invitation sent to " + memberEmail + ".", { exact: true }).waitFor();
       const memberPassword = messages.at(-1).match(/Temporary password: ([\w-]+)/)[1];
       await page.getByRole("button", { name: "Sign out" }).click();
+      await page.waitForURL(url + "/login");
       await page.getByLabel("Email", { exact: true }).fill(memberEmail);
       await page.getByLabel("Password", { exact: true }).fill(memberPassword);
       await page.getByRole("button", { name: "Sign in" }).click();
@@ -658,6 +670,19 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       assert.equal(publicResponse.status, 200);
       assert.equal(await publicResponse.text(), "browser fixture");
       await page.getByText("Waiting for agents", { exact: true }).waitFor();
+      const trace = page.getByRole("link", { name: /Trace Flow\.pdf in Temporal/ });
+      const traceUrl = remoteUrl + "/intake/namespaces/default/workflows/" +
+        encodeURIComponent(intakeTrigger.workflowId) + "/" + workflows.get(intakeTrigger.workflowId).runId + "/timeline";
+      assert.equal(await trace.getAttribute("href"), traceUrl);
+      await page.context().route((url) => url.href === traceUrl, (route) =>
+        route.fulfill({ contentType: "text/html", body: "<h1>Temporal timeline fixture</h1>" })
+      );
+      const traceTab = page.waitForEvent("popup");
+      await trace.click();
+      const timeline = await traceTab;
+      await timeline.getByRole("heading", { name: "Temporal timeline fixture" }).waitFor();
+      assert.equal(timeline.url(), traceUrl);
+      await timeline.close();
       assert.equal(await page.getByText("Completed", { exact: true }).count(), 0);
       workflows.get(intakeSubagent).state = "COMPLETED";
       await page.getByText("Completed", { exact: true }).first().waitFor();
@@ -666,17 +691,23 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       await page.getByRole("button", { name: "Download", exact: true }).first().click();
       assert.equal((await downloadReady).suggestedFilename(), "Flow.pdf");
       await page.getByRole("button", { name: "Sign out" }).click();
+      await page.waitForURL(url + "/login");
       await page.getByLabel("Email", { exact: true }).fill("delivery@example.test");
       await page.getByLabel("Password", { exact: true }).fill(firstLoginPassword);
       await page.getByRole("button", { name: "Sign in" }).click();
       await page.getByRole("heading", { name: "Document panels" }).waitFor();
       await page.getByRole("button", { name: "My account", exact: true }).click();
+      for (const label of ["Current password", "New password", "Confirm new password"]) {
+        const field = page.getByLabel(label, { exact: true });
+        assert.equal(await field.getAttribute("type"), "password");
+        await page.getByRole("button", { name: "Show " + label.toLowerCase(), exact: true }).click();
+        assert.equal(await field.getAttribute("type"), "text");
+        await page.getByRole("button", { name: "Hide " + label.toLowerCase(), exact: true }).click();
+        assert.equal(await field.getAttribute("type"), "password");
+      }
       await page.getByLabel("Current password", { exact: true }).fill(firstLoginPassword);
-      await page
-        .getByLabel("New password", { exact: false })
-        .first()
-        .fill("New-member-password-123");
-      await page.getByLabel("Confirm new password").fill("New-member-password-123");
+      await page.getByLabel("New password", { exact: true }).fill("New-member-password-123");
+      await page.getByLabel("Confirm new password", { exact: true }).fill("New-member-password-123");
       await page.getByRole("button", { name: "Save password" }).click();
       await page.getByText("Password updated.", { exact: true }).waitFor();
       await login("delivery@example.test", "New-member-password-123");
@@ -690,6 +721,10 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       );
       assert.deepEqual(errors, []);
       await screenshot("panels-mobile");
+      await page.evaluate(() => localStorage.setItem("ram_auth_token", "expired-test-session"));
+      await page.reload();
+      await page.waitForURL(url + "/login");
+      await page.getByRole("heading", { name: "Sign in" }).waitFor();
     } catch (error) {
       await screenshot("browser-failure");
       throw new Error(

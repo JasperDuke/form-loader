@@ -12,6 +12,7 @@ import {
   jobServers,
   statusLabel,
   submissionCounts,
+  temporalTraceUrl,
   type DispatchItem,
   type FileRecord,
   type JobRecord,
@@ -258,6 +259,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                 <ItemRow
                   key={item._id}
                   item={item}
+                  temporalUrl={selected.temporalUrl}
                   filesRemoved={Boolean(job.filesDeleted)}
                   onPreview={(file) => setPreview(file)}
                 />
@@ -276,14 +278,17 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
 
 function ItemRow({
   item,
+  temporalUrl,
   filesRemoved,
   onPreview,
 }: {
   item: DispatchItem;
+  temporalUrl: string;
   filesRemoved: boolean;
   onPreview: (file: FileRecord) => void;
 }) {
   const file = item.file || item.files?.[0];
+  const traceUrl = temporalTraceUrl(temporalUrl, item);
   const live =
     item.status === "sending" ||
     item.status === "pending" ||
@@ -293,7 +298,7 @@ function ItemRow({
 
   return (
     <li className="px-4 py-3">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm">
             {file?.originalName || `File ${item.index}`}
@@ -304,7 +309,7 @@ function ItemRow({
           </p>
           {item.error ? <p className="mt-1 text-xs">{item.error}</p> : null}
         </div>
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span
             className={`text-[11px] uppercase tracking-[0.14em] ${
               live ? "pulse-dot" : ""
@@ -312,6 +317,17 @@ function ItemRow({
           >
             {itemStatusLabel(item)}
           </span>
+          {traceUrl && (
+            <a
+              href={traceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Trace ${file?.originalName || `file ${item.index}`} in Temporal (opens in a new tab)`}
+              className="text-xs uppercase tracking-[0.14em] underline underline-offset-4"
+            >
+              Trace
+            </a>
+          )}
           {file && !gone ? (
             <>
               <button
