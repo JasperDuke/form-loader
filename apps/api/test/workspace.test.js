@@ -551,9 +551,14 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
     const next = fileURLToPath(
       new URL("../../../node_modules/next/dist/bin/next", import.meta.url)
     );
+    const temporalUiUrl = "http://127.0.0.1:" + port + "/workflow-console";
     web = processFixture(process.execPath, [next, "start", "-p", String(port), "-H", "127.0.0.1"], {
       cwd: webDir,
-      env: { ...process.env, NEXT_PUBLIC_API_URL: base },
+      env: {
+        ...process.env,
+        NEXT_PUBLIC_API_URL: base,
+        NEXT_PUBLIC_TEMPORAL_UI_URL: temporalUiUrl + "/",
+      },
     });
     const url = "http://127.0.0.1:" + port + (process.env.NEXT_PUBLIC_BASE_PATH || "");
     await eventually(async () => {
@@ -689,7 +694,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       assert.equal(await publicResponse.text(), "browser fixture");
       await page.getByText("Waiting for agents", { exact: true }).waitFor();
       const trace = page.getByRole("link", { name: /Trace Flow\.pdf in Temporal/ });
-      const traceUrl = remoteUrl + "/intake/namespaces/default/workflows/" +
+      const traceUrl = temporalUiUrl + "/namespaces/default/workflows/" +
         encodeURIComponent(intakeTrigger.workflowId) + "/" + workflows.get(intakeTrigger.workflowId).runId + "/timeline";
       assert.equal(await trace.getAttribute("href"), traceUrl);
       await page.context().route((url) => url.href === traceUrl, (route) =>

@@ -122,10 +122,12 @@ export function normalizeAtenxionUrl(url: string) {
   return url.trim().replace(/\/+$/, "");
 }
 
-export function temporalTraceUrl(temporalUrl: string, { workflowId, runId }: DispatchItem) {
+export function temporalTraceUrl({ workflowId, runId }: DispatchItem) {
   if (!workflowId || !runId) return null;
+  const uiUrl = env("NEXT_PUBLIC_TEMPORAL_UI_URL");
+  if (!uiUrl) return null;
   try {
-    const url = new URL(temporalUrl);
+    const url = new URL(uiUrl);
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
     const base = url.origin + url.pathname.replace(/\/+$/, "");
     return `${base}/namespaces/default/workflows/${encodeURIComponent(workflowId)}/${encodeURIComponent(runId)}/timeline`;
