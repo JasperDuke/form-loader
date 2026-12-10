@@ -84,7 +84,7 @@ export function AppShell() {
       const token = getAuthToken();
       if (closed || !token) return;
       try {
-        socket = new WebSocket(wsUrl(), ["ram-live", token]);
+        socket = new WebSocket(wsUrl(), ["atenxion-portal-live", token]);
       } catch {
         retry = window.setTimeout(connect, 2500);
         return;

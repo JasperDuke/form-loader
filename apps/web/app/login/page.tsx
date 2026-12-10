@@ -4,7 +4,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getAuthToken, login } from "@/lib/auth";
-import { BRAND_LOGO } from "@/lib/brand";
+import { BRAND_LOGO, BRAND_SHORT, PORTAL_NAME } from "@/lib/brand";
 import { PasswordInput } from "@/components/PasswordInput";
 
 export default function LoginPage() {
@@ -36,33 +36,34 @@ export default function LoginPage() {
 
   return (
     <div className="login-layout">
-      <aside className="login-brand">
-        <div>
-          <p>Document operations</p>
-          <h2>
-            Data Extraction
-            <br />
-            Portal
-          </h2>
+      <section className="login-brand" aria-labelledby="portal-name">
+        <div className="brand">
+          <span className="brand-mark">
+            <Image src={BRAND_LOGO} alt="" width={22} height={24} priority />
+          </span>
+          <strong>{BRAND_SHORT}</strong>
         </div>
-        <div className="paper-art" aria-hidden="true">
-          <i />
-          <i />
-          <i />
+        <div className="login-intro">
+          <h2 id="portal-name">{PORTAL_NAME}</h2>
+          <p>Upload documents, run extraction workflows, and track every submission.</p>
         </div>
-      </aside>
-      <div className="login-form">
-        <div className="mb-6 flex flex-col items-center text-center">
-          <Image
-            src={BRAND_LOGO}
-            alt="RAM"
-            width={200}
-            height={64}
-            className="h-14 w-auto object-contain"
-            priority
-          />
-          <h1 className="mt-4 text-xl font-medium">Sign in</h1>
-          <p className="mt-1 text-sm text-muted">Access your document workspace</p>
+        <div className="document-art" aria-hidden="true">
+          <div className="document-sheet-back" />
+          <div className="document-sheet-middle" />
+          <div className="document-sheet-front">
+            <i /><i /><i /><i />
+          </div>
+          <span className="document-check">
+            <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m5 12 4 4 10-10" />
+            </svg>
+          </span>
+        </div>
+      </section>
+      <main className="login-form">
+        <div className="mb-8">
+          <h1>Sign in</h1>
+          <p className="mt-2 text-sm text-muted">Use your email to access your document workspace.</p>
         </div>
         <form onSubmit={onSubmit} className="space-y-4">
           <label className="block">
@@ -94,12 +95,12 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={!ready || busy}
-            className="w-full rounded-md border border-ink bg-ink py-2.5 text-sm uppercase tracking-[0.16em] text-paper hover:bg-transparent hover:text-ink disabled:opacity-50"
+            className="action w-full"
           >
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
-      </div>
+      </main>
     </div>
   );
 }

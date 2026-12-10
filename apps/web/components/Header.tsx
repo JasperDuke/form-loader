@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { BRAND_LOGO } from "@/lib/brand";
+import { BRAND_LOGO, BRAND_SHORT, PORTAL_NAME } from "@/lib/brand";
 import type { Account } from "@/lib/workspace";
 import { SignOut } from "./Account";
 
@@ -32,8 +32,13 @@ export function Header({
   return (
     <aside className="rail">
       <div className="brand">
-        <Image src={BRAND_LOGO} width={78} height={38} alt="RAM" priority />
-        <span>Extraction Portal</span>
+        <span className="brand-mark">
+          <Image src={BRAND_LOGO} width={22} height={24} alt="" priority />
+        </span>
+        <div>
+          <strong>{BRAND_SHORT}</strong>
+          <span className="brand-caption">{PORTAL_NAME}</span>
+        </div>
       </div>
       <nav aria-label="Workspace navigation">
         {tabs.map((tab) => (

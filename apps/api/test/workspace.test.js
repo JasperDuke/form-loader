@@ -132,7 +132,7 @@ function mailSink(messages, envelope) {
 }
 
 test("workspace migration, invitations, routing and isolation", { timeout: 180000 }, async (t) => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "ram-workspace-test-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "atenxion-portal-test-"));
   const dbPath = path.join(temp, "mongo");
   const uploads = path.join(temp, "uploads");
   await Promise.all([fs.mkdir(dbPath), fs.mkdir(uploads)]);
@@ -237,7 +237,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
     remote.close();
     if (
       path.dirname(temp) === os.tmpdir() &&
-      path.basename(temp).startsWith("ram-workspace-test-")
+      path.basename(temp).startsWith("atenxion-portal-test-")
     ) {
       await fs.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
@@ -390,6 +390,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   );
   async function invite(address, resend) {
     await call("/users", admin, "POST", { email: address });
+    assert.match(messages.at(-1), /Subject: Your Atenxion Document Portal invitation/);
     const initialPassword = messages.at(-1).match(/Temporary password: ([\w-]+)/)[1];
     let temporary = initialPassword;
     if (resend) {
@@ -424,8 +425,8 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   await call("/users", alice, "GET", undefined, 403);
   await call("/config", bob, "GET", undefined, 403);
   assert.equal((await call("/panels", alice)).panels.length, 2);
-  async function watch(token) {
-    const socket = new WebSocket(base.replace("http:", "ws:") + "/ws", ["ram-live", token]);
+  async function watch(token, protocol = "atenxion-portal-live") {
+    const socket = new WebSocket(base.replace("http:", "ws:") + "/ws", [protocol, token]);
     sockets.push(socket);
     const events = [];
     socket.on("message", (data) => events.push(JSON.parse(data)));
@@ -435,7 +436,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
   const [aliceEvents, bobEvents, adminEvents] = await Promise.all([
     watch(alice),
     watch(bob),
-    watch(admin),
+    watch(admin, "ram-live"),
   ]);
   async function upload(token, panelId, content) {
     const form = new FormData();
@@ -588,8 +589,15 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       await page.goto(url);
       await page.waitForURL(url + "/login");
       await page.getByRole("heading", { name: "Sign in" }).waitFor();
-      assert.equal(await page.locator(".login-brand").getByText("RAM", { exact: true }).count(), 0);
+      await page.getByRole("heading", { name: "Document Portal", exact: true }).waitFor();
+      assert.equal(await page.title(), "Atenxion Document Portal");
+      const icons = await page.locator('link[rel="icon"]').evaluateAll((links) =>
+        links.map((link) => link.getAttribute("href"))
+      );
+      assert.deepEqual([...new Set(icons)], [new URL(url).pathname.replace(/\/$/, "") + "/atenxion-logo.svg"]);
+      assert.equal((await page.request.get(url + "/atenxion-logo.svg")).ok(), true);
       assert.equal(await page.evaluate(() => document.activeElement instanceof HTMLInputElement), false);
+      await screenshot("login-desktop");
       await page.getByLabel("Email", { exact: true }).fill(email);
       const password = page.getByLabel("Password", { exact: true });
       await password.fill("New-admin-test-password");
@@ -600,7 +608,16 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       assert.equal(await password.getAttribute("type"), "password");
       await page.getByRole("button", { name: "Sign in" }).click();
       await page.getByRole("button", { name: "Open Contracts" }).waitFor();
+      await page.locator(".rail .brand").getByText("Atenxion", { exact: true }).waitFor();
       await screenshot("panels-desktop");
+      await page.evaluate(() => {
+        const token = localStorage.getItem("atenxion_portal_auth_token");
+        if (!token) throw new Error("Missing sign-in token.");
+        localStorage.setItem("ram_auth_token", token);
+        localStorage.removeItem("atenxion_portal_auth_token");
+      });
+      await page.reload();
+      await page.getByRole("button", { name: "Open Contracts" }).waitFor();
       await page.getByRole("button", { name: "Create panel" }).click();
       await page.getByLabel("Panel name").fill("Customer intake");
       await page.getByRole("dialog").getByRole("button", { name: "Create panel" }).click();
@@ -635,6 +652,7 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       const memberPassword = messages.at(-1).match(/Temporary password: ([\w-]+)/)[1];
       await page.getByRole("button", { name: "Sign out" }).click();
       await page.waitForURL(url + "/login");
+      assert.equal(await page.evaluate(() => localStorage.getItem("ram_auth_token")), null);
       await page.getByLabel("Email", { exact: true }).fill(memberEmail);
       await page.getByLabel("Password", { exact: true }).fill(memberPassword);
       await page.getByRole("button", { name: "Sign in" }).click();
@@ -721,10 +739,12 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       );
       assert.deepEqual(errors, []);
       await screenshot("panels-mobile");
-      await page.evaluate(() => localStorage.setItem("ram_auth_token", "expired-test-session"));
+      await page.evaluate(() => localStorage.setItem("atenxion_portal_auth_token", "expired-test-session"));
       await page.reload();
       await page.waitForURL(url + "/login");
       await page.getByRole("heading", { name: "Sign in" }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await screenshot("login-mobile");
     } catch (error) {
       await screenshot("browser-failure");
       throw new Error(

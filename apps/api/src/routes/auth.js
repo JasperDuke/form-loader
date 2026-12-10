@@ -29,9 +29,9 @@ async function deliverInvitation(user, password) {
   await transport.sendMail({
     from: process.env.SMTP_FROM,
     to: user.email,
-    subject: "Your RAM Data Extraction Portal invitation",
+    subject: "Your Atenxion Document Portal invitation",
     text: [
-      "You have been invited to the RAM Data Extraction Portal.",
+      "You have been invited to the Atenxion Document Portal.",
       "Sign in at " + process.env.PORTAL_URL,
       "Email: " + user.email,
       "Temporary password: " + password,

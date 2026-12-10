@@ -1,16 +1,23 @@
-const TOKEN_KEY = "ram_auth_token";
+const TOKEN_KEY = "atenxion_portal_auth_token";
+const LEGACY_TOKEN_KEY = "ram_auth_token";
+
+export function isAuthTokenKey(key: string | null) {
+  return key === TOKEN_KEY || key === LEGACY_TOKEN_KEY;
+}
 
 export function getAuthToken() {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem(TOKEN_KEY) || "";
+  return localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || "";
 }
 
 export function setAuthToken(token: string) {
   localStorage.setItem(TOKEN_KEY, token);
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
 export function clearAuthToken() {
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
 export function redirectToLogin() {

@@ -5,11 +5,11 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        paper: "#f5f7f8",
-        ink: "#183747",
-        muted: "#526673",
-        line: "#d8e1e3",
-        wash: "#eaf2ef",
+        paper: "#f5f4fa",
+        ink: "#211b35",
+        muted: "#625b78",
+        line: "#e0dcec",
+        wash: "#f1ecff",
       },
       fontFamily: {
         sans: ["var(--font-sans)", "system-ui", "sans-serif"],

@@ -16,7 +16,9 @@ export function attachLive(server) {
       const [protocol, token] = String(request.headers["sec-websocket-protocol"] || "")
         .split(",")
         .map((value) => value.trim());
-      if (protocol !== "ram-live") return socket.close(4401, "Unauthorized");
+      if (protocol !== "atenxion-portal-live" && protocol !== "ram-live") {
+        return socket.close(4401, "Unauthorized");
+      }
       const user = await sessionUser(token);
       if (!user) return socket.close(4401, "Unauthorized");
       socket.sessionToken = token;

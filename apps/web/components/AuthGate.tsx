@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { getAuthToken } from "@/lib/auth";
+import { getAuthToken, isAuthTokenKey } from "@/lib/auth";
 import { request, type Account } from "@/lib/workspace";
 
 const Identity = createContext<Account | null>(null);
@@ -29,7 +29,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (active) setError(err.message);
       });
     const sync = (event: StorageEvent) => {
-      if (event.key === "ram_auth_token") window.location.reload();
+      if (isAuthTokenKey(event.key)) window.location.reload();
     };
     window.addEventListener("storage", sync);
     return () => {

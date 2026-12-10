@@ -75,7 +75,7 @@ async function start() {
   const server = http.createServer(app);
   attachLive(server);
   server.listen(PORT, () => {
-    console.log(`Atenxion QueueDrop API listening on port ${PORT}`);
+    console.log(`Atenxion Document Portal API listening on port ${PORT}`);
     resumePendingJobs().catch((error) => {
       console.error("Failed to resume jobs:", error);
     });

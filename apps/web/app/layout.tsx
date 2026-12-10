@@ -1,6 +1,7 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Figtree } from "next/font/google";
 import { PublicEnvScript } from "next-runtime-env";
+import { BRAND_LOGO, BRAND_NAME } from "@/lib/brand";
 import "./globals.css";
 
 const figtree = Figtree({
@@ -10,9 +11,12 @@ const figtree = Figtree({
 });
 
 export const metadata: Metadata = {
-  title: "RAM Data Extraction Portal",
-  description: "Upload and queue documents for extraction.",
+  title: BRAND_NAME,
+  description: "Upload documents, run extraction workflows, and track submissions.",
+  icons: { icon: { url: BRAND_LOGO, type: "image/svg+xml" } },
 };
+
+export const viewport: Viewport = { themeColor: "#1b1631" };
 
 export default function RootLayout({
   children,

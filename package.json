@@ -2,7 +2,7 @@
   "name": "convoy",
   "private": true,
   "version": "1.0.0",
-  "description": "Atenxion QueueDrop — queued file uploads",
+  "description": "Atenxion Document Portal",
   "workspaces": [
     "apps/*"
   ],

@@ -1,4 +1,4 @@
-# RAM Data Extraction Portal
+# Atenxion Document Portal
 
 The portal sends document links to the destinations configured for each named panel. The web application runs on port 3019, the API on 3020, and MongoDB stores accounts, panel configurations and submission history. Files live on the API upload volume.
 
