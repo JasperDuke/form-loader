@@ -9,6 +9,9 @@ export async function initializeWorkspace() {
   const email = DEFAULT_EMAIL;
   let admin = await User.findOneAndUpdate({ email }, { $set: { role: "admin" } }, { new: true });
   if (!admin) {
+    admin = await User.findOne({ role: "admin" }).sort({ createdAt: 1 });
+  }
+  if (!admin) {
     const passwordHash = await hashPassword(process.env.BOOTSTRAP_ADMIN_PASSWORD || "admin");
     admin = await User.findOneAndUpdate(
       { email },
@@ -45,6 +48,6 @@ export async function initializeWorkspace() {
   );
   await JobModel.updateMany(
     { ownerId: null },
-    { $set: { ownerId: admin._id, ownerEmail: email, panelId: "primary", panelName: "Default" } }
+    { $set: { ownerId: admin._id, ownerEmail: admin.email, panelId: "primary", panelName: "Default" } }
   );
 }

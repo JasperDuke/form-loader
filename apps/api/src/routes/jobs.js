@@ -1,6 +1,5 @@
 import express from "express";
 import { loadPanel } from "./panels.js";
-import { ownerScope } from "../middleware/auth.js";
 import { FileModel } from "../models/File.js";
 import { JobModel } from "../models/Job.js";
 import { enqueueJob, withJobLock } from "../services/queue.js";
@@ -11,6 +10,10 @@ import {
   createEventId,
   MAX_FILES,
 } from "../utils.js";
+
+function canManageJob(user, job) {
+  return user.role === "admin" || Boolean(job.ownerId && String(job.ownerId) === String(user._id));
+}
 
 export function jobsRouter() {
   const router = express.Router();
@@ -108,21 +111,31 @@ export function jobsRouter() {
   });
 
   router.get("/jobs", async (req, res) => {
-    const scope = ownerScope(req.user);
-    const filter = { ...scope };
+    const filter = {};
     if (req.query.panel) filter.panelId = String(req.query.panel);
     const search = String(req.query.q || "").trim().slice(0, 160);
     if (search) {
       const text = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-      const files = await FileModel.distinct("_id", { ...filter, originalName: text });
-      filter.$or = [{ eventId: text }, { ownerEmail: text }, { panelName: text }, { files: { $in: files } }];
+      const fileFilter = filter.panelId
+        ? { panelId: filter.panelId, originalName: text }
+        : { originalName: text };
+      const files = await FileModel.distinct("_id", fileFilter);
+      filter.$or = [
+        { eventId: text },
+        { "servers.items.eventId": text },
+        { "servers.items.workflowId": text },
+        { "servers.items.docId": text },
+        { ownerEmail: text },
+        { panelName: text },
+        { files: { $in: files } },
+      ];
     }
     const size = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 200));
     const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
     const [total, all, active] = await Promise.all([
       JobModel.countDocuments(filter),
-      JobModel.countDocuments(scope),
-      JobModel.countDocuments({ ...scope, status: { $in: ["queued", "sending", "waiting"] } }),
+      JobModel.countDocuments({}),
+      JobModel.countDocuments({ status: { $in: ["queued", "sending", "waiting"] } }),
     ]);
     const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / size)));
     const jobs = await JobModel.find(filter)
@@ -133,7 +146,7 @@ export function jobsRouter() {
   });
 
   router.get("/jobs/:id", async (req, res) => {
-    const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) })
+    const job = await JobModel.findById(req.params.id)
       .select("-atenxionToken -servers.atenxionToken")
       .populate(JOB_POPULATE_PATHS);
     if (!job) {
@@ -145,9 +158,13 @@ export function jobsRouter() {
 
   router.post("/jobs/:id/delete-files", async (req, res) => {
     try {
-      const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) }).select("status files filesDeleted");
+      const job = await JobModel.findById(req.params.id).select("status files filesDeleted ownerId");
       if (!job) {
         res.status(404).json({ error: "Job not found." });
+        return;
+      }
+      if (!canManageJob(req.user, job)) {
+        res.status(403).json({ error: "You can only manage your own submissions." });
         return;
       }
 
@@ -175,9 +192,13 @@ export function jobsRouter() {
   });
 
   router.delete("/jobs/:id", async (req, res) => {
-    const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) }).select("status files ownerId");
+    const job = await JobModel.findById(req.params.id).select("status files ownerId");
     if (!job) {
       res.status(404).json({ error: "Job not found." });
+      return;
+    }
+    if (!canManageJob(req.user, job)) {
+      res.status(403).json({ error: "You can only manage your own submissions." });
       return;
     }
 
@@ -191,22 +212,27 @@ export function jobsRouter() {
     await removeStoredFiles(job.files);
     await FileModel.deleteMany({ _id: { $in: job.files } });
     await JobModel.deleteOne({ _id: job._id });
-    await emitJobDeleted(job._id, job.ownerId);
+    await emitJobDeleted(job._id);
     res.status(204).send();
   });
 
   router.post("/jobs/:id/cancel", async (req, res) => {
     try {
-      const populated = await withJobLock(req.params.id, async () => {
-        const job = await JobModel.findOne({ _id: req.params.id, ...ownerScope(req.user) }).select(
+      const outcome = await withJobLock(req.params.id, async () => {
+        const job = await JobModel.findById(req.params.id).select(
           "-atenxionToken -servers.atenxionToken"
         );
-        if (!job) return null;
+        if (!job) return { status: 404, error: "Job not found." };
+        if (!canManageJob(req.user, job)) {
+          return { status: 403, error: "You can only manage your own submissions." };
+        }
 
         if (["completed", "cancelled", "failed", "partial"].includes(job.status)) {
-          return JobModel.findById(job._id)
-            .select("-atenxionToken -servers.atenxionToken")
-            .populate(JOB_POPULATE_PATHS);
+          return {
+            job: await JobModel.findById(job._id)
+              .select("-atenxionToken -servers.atenxionToken")
+              .populate(JOB_POPULATE_PATHS),
+          };
         }
 
         job.cancelledAt = new Date();
@@ -221,18 +247,20 @@ export function jobsRouter() {
         });
         await job.save();
 
-        return JobModel.findById(job._id)
-          .select("-atenxionToken -servers.atenxionToken")
-          .populate(JOB_POPULATE_PATHS);
+        return {
+          job: await JobModel.findById(job._id)
+            .select("-atenxionToken -servers.atenxionToken")
+            .populate(JOB_POPULATE_PATHS),
+        };
       });
 
-      if (!populated) {
-        res.status(404).json({ error: "Job not found." });
+      if (!outcome.job) {
+        res.status(outcome.status).json({ error: outcome.error });
         return;
       }
 
-      emitJob(populated._id).catch(() => {});
-      res.json({ job: populated });
+      emitJob(outcome.job._id).catch(() => {});
+      res.json({ job: outcome.job });
     } catch (error) {
       res.status(500).json({ error: error.message || "Cancel failed." });
     }

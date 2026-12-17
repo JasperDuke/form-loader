@@ -3,7 +3,7 @@ import path from "path";
 import express from "express";
 import multer from "multer";
 import { loadPanel } from "./panels.js";
-import { DEFAULT_EMAIL, ownerScope } from "../middleware/auth.js";
+import { DEFAULT_EMAIL } from "../middleware/auth.js";
 import { FileModel } from "../models/File.js";
 import { uploadsDir } from "../paths.js";
 import { resolvePublicOrigin } from "../publicOrigin.js";
@@ -139,7 +139,7 @@ export function filesRouter(getPort) {
   });
 
   router.get("/files/:id/download", async (req, res) => {
-    const doc = await FileModel.findOne({ _id: req.params.id, ...ownerScope(req.user) });
+    const doc = await FileModel.findById(req.params.id);
     if (!doc || doc.removedAt) {
       res.status(404).json({ error: "File not found." });
       return;

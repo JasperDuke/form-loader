@@ -1,7 +1,8 @@
 import express from "express";
 import { randomBytes, randomInt } from "node:crypto";
 import nodemailer from "nodemailer";
-import { User } from "../models/User.js";
+import { Session, User } from "../models/User.js";
+import { disconnectUser } from "../services/live.js";
 import {
   acceptInvitation,
   adminOnly,
@@ -12,6 +13,13 @@ import {
   matchesPassword,
   publicUser,
 } from "../middleware/auth.js";
+
+let userMutationLock = Promise.resolve();
+function withUserMutationLock(fn) {
+  const next = userMutationLock.catch(() => {}).then(fn);
+  userMutationLock = next;
+  return next;
+}
 
 async function deliverInvitation(user, password) {
   if (!process.env.SMTP_HOST || !process.env.SMTP_FROM || !process.env.PORTAL_URL)
@@ -119,12 +127,16 @@ export function authRouter() {
       .toLowerCase();
     if (email.length > 254 || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email))
       return res.status(400).json({ error: "Enter a valid email address." });
+    const role = req.body?.role === undefined ? "user" : String(req.body.role);
+    if (!["admin", "user"].includes(role))
+      return res.status(400).json({ error: "Select a valid role." });
     const password = randomBytes(18).toString("base64url");
     const passwordHash = await hashPassword(password);
     for (let attempt = 0; attempt < 12; attempt++) {
       try {
         const user = await User.create({
           email,
+          role,
           shortId: String(randomInt(100000, 1000000)),
           passwordHash,
           invitationStatus: "sending",
@@ -144,7 +156,6 @@ export function authRouter() {
     const user = await User.findOneAndUpdate(
       {
         _id: req.params.id,
-        role: "user",
         $or: [
           { invitationStatus: { $in: ["sent", "failed"] } },
           { invitationStatus: "sending", updatedAt: { $lt: new Date(Date.now() - 60000) } },
@@ -163,6 +174,29 @@ export function authRouter() {
           error: "Only pending invitations can be resent. Wait for any current delivery to finish.",
         });
     await sendPassword(user, password, res);
+  });
+  router.delete("/users/:id", ...admins, async (req, res) => {
+    const outcome = await withUserMutationLock(async () => {
+      const actor = await User.findOne({ _id: req.user._id, role: "admin" });
+      if (!actor) return { status: 401, error: "Please sign in again." };
+      if (String(req.params.id) === String(actor._id)) {
+        return { status: 400, error: "You cannot remove your own account." };
+      }
+      const target = await User.findById(req.params.id);
+      if (!target) return { status: 404, error: "User not found." };
+      if (target.role === "admin") {
+        const adminCount = await User.countDocuments({ role: "admin" });
+        if (adminCount <= 1) {
+          return { status: 409, error: "At least one administrator must remain." };
+        }
+      }
+      await Session.deleteMany({ userId: target._id });
+      await User.deleteOne({ _id: target._id });
+      disconnectUser(target._id);
+      return { status: 204 };
+    });
+    if (outcome.status === 204) return res.sendStatus(204);
+    res.status(outcome.status).json({ error: outcome.error });
   });
   return router;
 }

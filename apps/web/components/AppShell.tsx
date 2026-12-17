@@ -143,7 +143,7 @@ export function AppShell() {
 
   const titles: Record<Tab, string> = {
     panels: "Panels",
-    history: admin ? "All history" : "My history",
+    history: "All history",
     team: "Team members",
     account: "My account",
   };
@@ -241,18 +241,12 @@ export function AppShell() {
               <>
                 <div className="page-title">
                   <h1>{titles.history}</h1>
-                  <p>
-                    {admin
-                      ? "Track submissions across all members and panels."
-                      : "Track your uploads and their destination status."}
-                  </p>
+                  <p>Track submissions across all members and panels.</p>
                 </div>
                 <div className="history-tools">
                   <input
                     aria-label="Search submissions"
-                    placeholder={
-                      admin ? "Search filename, member or job ID" : "Search filename or job ID"
-                    }
+                    placeholder="Search filename, member or event ID"
                     value={query}
                     onChange={(e) => {
                       setPage(1);

@@ -32,7 +32,7 @@ export function publicUser(user) {
 }
 
 export async function acceptInvitation(user) {
-  if (user.role !== "user" || !user.invitationStatus || user.invitationStatus === "accepted") {
+  if (!user.invitationStatus || user.invitationStatus === "accepted") {
     return user;
   }
   // A concurrent resend replaces the password and increments the version.

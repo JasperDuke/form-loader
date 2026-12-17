@@ -512,36 +512,64 @@ test("workspace migration, invitations, routing and isolation", { timeout: 18000
       trigger.url.startsWith("/contracts/") ? b.publicUrl : a.publicUrl,
     ]);
   }
-  assert.equal((await call("/jobs", alice)).jobs.length, 1);
+  assert.equal((await call("/jobs", alice)).jobs.length, 3);
   assert.equal((await call("/jobs", admin)).jobs.length, 3);
   const historyPage = await call("/jobs?limit=1&page=2", admin);
   assert.equal(historyPage.page, 2);
   assert.equal(historyPage.pages, 3);
   assert.equal(historyPage.jobs.length, 1);
-  assert.equal((await call("/jobs?q=bob%40example.test", alice)).total, 0);
+  assert.equal((await call("/jobs?q=bob%40example.test", alice)).total, 1);
   assert.equal((await call("/jobs?q=April&panel=" + panel.id, admin)).total, 1);
+  assert.equal((await call("/jobs/" + ja._id, bob)).job._id, ja._id);
+  const sharedDownload = await fetch(base + "/api/files/" + a._id + "/download", {
+    headers: { Authorization: bob },
+  });
+  assert.equal(sharedDownload.status, 200);
   for (const [route, method] of [
-    ["/jobs/" + ja._id, "GET"],
     ["/jobs/" + ja._id + "/cancel", "POST"],
     ["/jobs/" + ja._id + "/delete-files", "POST"],
     ["/jobs/" + ja._id, "DELETE"],
-    ["/files/" + a._id + "/download", "GET"],
   ]) {
-    await call(route, bob, method, undefined, 404);
+    await call(route, bob, method, undefined, 403);
   }
   await eventually(
     () =>
       adminEvents.some((e) => e.job?._id === jb._id) &&
-      aliceEvents.some((e) => e.job?._id === ja._id)
+      aliceEvents.some((e) => e.job?._id === jb._id) &&
+      bobEvents.some((e) => e.job?._id === ja._id)
   );
-  assert.ok(!aliceEvents.some((e) => e.job?._id === jb._id));
-  assert.ok(!bobEvents.some((e) => e.job?._id === ja._id));
   await call("/jobs/" + ja._id, alice, "DELETE", undefined, 204);
-  await eventually(() => aliceEvents.some((e) => e.type === "job-deleted"));
-  assert.ok(!bobEvents.some((e) => e.type === "job-deleted"));
+  await eventually(
+    () =>
+      aliceEvents.some((e) => e.type === "job-deleted") &&
+      bobEvents.some((e) => e.type === "job-deleted")
+  );
   assert.equal((await fetch(a.publicUrl)).status, 404);
+
+  // Multi-admin invite and user removal protections.
+  const primaryAdmin = (await call("/auth/me", admin)).user;
+  await call("/users/" + primaryAdmin.id, admin, "DELETE", undefined, 400);
+  await call("/users", admin, "POST", { email: "coadmin@example.test", role: "invalid" }, 400);
+  await call("/users", admin, "POST", { email: "coadmin@example.test", role: "admin" });
+  let coAdminRecord = (await call("/users", admin)).users.find((u) => u.email === "coadmin@example.test");
+  assert.equal(coAdminRecord.role, "admin");
+  await call("/users/" + coAdminRecord.id + "/resend", admin, "POST");
+  const coAdminPassword = messages.at(-1).match(/Temporary password: ([\w-]+)/)[1];
+  const coAdminLogin = await login("coadmin@example.test", coAdminPassword);
+  assert.equal(coAdminLogin.user.role, "admin");
+  assert.equal(coAdminLogin.user.invitationStatus, "accepted");
+  await call("/users/" + coAdminLogin.user.id, coAdminLogin.token, "DELETE", undefined, 400);
+  await call("/users", admin, "POST", { email: "temp-member@example.test" });
+  const tempPassword = messages.at(-1).match(/Temporary password: ([\w-]+)/)[1];
+  const tempLogin = await login("temp-member@example.test", tempPassword);
+  await call("/users/" + primaryAdmin.id, bob, "DELETE", undefined, 403);
+  await call("/users/" + tempLogin.user.id, coAdminLogin.token, "DELETE", undefined, 204);
+  await call("/auth/me", tempLogin.token, "GET", undefined, 401);
+  await call("/users/" + coAdminLogin.user.id, admin, "DELETE", undefined, 204);
+  await call("/auth/me", coAdminLogin.token, "GET", undefined, 401);
+  await call("/users/" + primaryAdmin.id, admin, "DELETE", undefined, 400);
   t.diagnostic(
-    "Verified migration, password retention, SMTP delivery and resend, per-panel triggers, public filenames, retries, scoped history and live updates."
+    "Verified migration, password retention, SMTP delivery and resend, multi-admin removal rules, per-panel triggers, public filenames, retries, shared history and live updates."
   );
 
   if (process.env.TEST_BROWSER_BIN) {

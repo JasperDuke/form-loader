@@ -33,17 +33,24 @@ export function attachLive(server) {
   wss.on("close", () => clearInterval(timer));
 }
 
-async function broadcast(ownerId, event) {
+async function broadcast(event) {
   if (!wss) return;
   await Promise.all(
     Array.from(wss.clients, async (socket) => {
-      if (!socket.sessionToken || (!socket.isAdmin && socket.ownerId !== String(ownerId))) return;
+      if (!socket.sessionToken) return;
       const user = await sessionUser(socket.sessionToken);
       if (!user) return socket.close(4401, "Session ended");
-      if (user.role !== "admin" && String(user._id) !== String(ownerId)) return;
       if (socket.readyState === 1) socket.send(JSON.stringify(event));
     })
   );
+}
+
+export function disconnectUser(userId) {
+  if (!wss) return;
+  const target = String(userId);
+  for (const socket of wss.clients) {
+    if (socket.ownerId === target) socket.close(4401, "Session ended");
+  }
 }
 
 export async function emitJob(jobId) {
@@ -51,9 +58,9 @@ export async function emitJob(jobId) {
   const job = await JobModel.findById(jobId)
     .select("-atenxionToken -servers.atenxionToken")
     .populate(JOB_POPULATE_PATHS);
-  if (job) await broadcast(job.ownerId, { type: "job", job });
+  if (job) await broadcast({ type: "job", job });
 }
 
-export function emitJobDeleted(jobId, ownerId) {
-  return broadcast(ownerId, { type: "job-deleted", id: String(jobId) });
+export function emitJobDeleted(jobId) {
+  return broadcast({ type: "job-deleted", id: String(jobId) });
 }

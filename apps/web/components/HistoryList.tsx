@@ -57,7 +57,7 @@ export function HistoryList({ jobs, selectedId, onSelect }: Props) {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate font-mono text-sm">{job.files[0]?.originalName || job.eventId}</p>
+                        <p className="truncate font-mono text-sm">{job.eventId}</p>
                         <p className="mt-1 text-sm">{job.panelName} · {job.ownerEmail}</p>
                         <p className="mt-1 text-sm text-muted">
                           {totals.files === 1 ? "1 file" : `${totals.files} files`} ·{" "}

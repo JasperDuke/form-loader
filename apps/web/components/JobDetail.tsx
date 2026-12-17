@@ -19,6 +19,7 @@ import {
 } from "@/lib/types";
 import { DownloadButton } from "./DownloadButton";
 import { FilePreview } from "./FilePreview";
+import { useAccount } from "./AuthGate";
 
 type Props = {
   job: JobRecord;
@@ -28,6 +29,9 @@ type Props = {
 };
 
 export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
+  const user = useAccount();
+  const canManage =
+    user.role === "admin" || (job.ownerId ? job.ownerId === user.id : job.ownerEmail === user.email);
   const servers = jobServers(job);
   const [tab, setTab] = useState(servers[0]?._id || "");
   const [preview, setPreview] = useState<FileRecord | null>(null);
@@ -120,39 +124,41 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
               {created ? ` · ${created}` : ""}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            {canCancel ? (
-              <button
-                type="button"
-                disabled={cancelling || deleting}
-                onClick={onCancel}
-                className="rounded-md border border-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] hover:bg-ink hover:text-paper disabled:opacity-50"
-              >
-                {cancelling ? "Cancelling" : "Cancel remaining"}
-              </button>
-            ) : (
-              <>
-                {!job.filesDeleted ? (
+          {canManage ? (
+            <div className="flex items-center gap-2">
+              {canCancel ? (
+                <button
+                  type="button"
+                  disabled={cancelling || deleting}
+                  onClick={onCancel}
+                  className="rounded-md border border-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] hover:bg-ink hover:text-paper disabled:opacity-50"
+                >
+                  {cancelling ? "Cancelling" : "Cancel remaining"}
+                </button>
+              ) : (
+                <>
+                  {!job.filesDeleted ? (
+                    <button
+                      type="button"
+                      disabled={deleting || deletingFiles}
+                      onClick={onDeleteFiles}
+                      className="rounded-md border border-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] hover:bg-ink hover:text-paper disabled:opacity-50"
+                    >
+                      {deletingFiles ? "Deleting files" : "Delete files"}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     disabled={deleting || deletingFiles}
-                    onClick={onDeleteFiles}
-                    className="rounded-md border border-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] hover:bg-ink hover:text-paper disabled:opacity-50"
+                    onClick={onDelete}
+                    className="rounded-md border border-line px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-muted hover:border-ink hover:text-ink disabled:opacity-50"
                   >
-                    {deletingFiles ? "Deleting files" : "Delete files"}
+                    {deleting ? "Deleting" : "Delete history"}
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={deleting || deletingFiles}
-                  onClick={onDelete}
-                  className="rounded-md border border-line px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-muted hover:border-ink hover:text-ink disabled:opacity-50"
-                >
-                  {deleting ? "Deleting" : "Delete history"}
-                </button>
-              </>
-            )}
-          </div>
+                </>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className="mt-4 h-1 overflow-hidden rounded-full bg-line">
@@ -182,7 +188,9 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
           </p>
         ) : jobComplete ? (
           <p className="mt-1 text-xs text-muted">
-            Uploaded files are kept on the server until you delete them.
+            {canManage
+              ? "Uploaded files are kept on the server until you delete them."
+              : "Uploaded files are kept on the server."}
           </p>
         ) : null}
         {error ? <p className="mt-2 text-sm">{error}</p> : null}
@@ -300,9 +308,20 @@ function ItemRow({
           <p className="truncate text-sm">
             {file?.originalName || `File ${item.index}`}
           </p>
-          <p className="mt-1 text-xs text-muted">
+          <p className="mt-1 break-all text-xs text-muted">
             {file ? formatBytes(file.size) : ""}
-            {item.docId ? ` · ${item.docId}` : ""}
+            {item.eventId ? (
+              <>
+                {file ? " · " : ""}
+                <span className="font-mono">{item.eventId}</span>
+              </>
+            ) : null}
+            {item.docId ? (
+              <>
+                {file || item.eventId ? " · " : ""}
+                <span className="font-mono">{item.docId}</span>
+              </>
+            ) : null}
           </p>
           {item.error ? <p className="mt-1 text-xs">{item.error}</p> : null}
         </div>

@@ -88,6 +88,7 @@ export type JobStatus =
 export type JobRecord = {
   panelId: string;
   panelName: string;
+  ownerId?: string;
   ownerEmail: string;
   _id: string;
   eventId: string;

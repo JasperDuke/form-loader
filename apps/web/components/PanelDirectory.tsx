@@ -48,7 +48,7 @@ export function PanelDirectory({
           <strong>{activeJobs}</strong>
         </div>
         <div>
-          <span>{admin ? "Total submissions" : "Your submissions"}</span>
+          <span>Total submissions</span>
           <strong>{submissions}</strong>
         </div>
       </section>
