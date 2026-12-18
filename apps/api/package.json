@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test": "node --test test/workspace.test.js",
+    "test": "node --test test/mssql.test.js test/workspace.test.js",
     "dev": "node --watch src/index.js",
     "start": "node src/index.js"
   },
@@ -13,6 +13,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "mongoose": "^8.9.5",
+    "mssql": "^12.8.9",
     "multer": "^2.3.0",
     "nodemailer": "^10.6.3",
     "ws": "^8.21.3"

@@ -125,6 +125,13 @@ function jobStatusFromServers(job) {
   return "sending";
 }
 
+export function syncJobStatus(job) {
+  for (const server of job.servers || []) {
+    server.status = serverStatus(server, Boolean(job.cancelledAt));
+  }
+  if (job.servers?.length) job.status = jobStatusFromServers(job);
+}
+
 function progressSnapshot(job) {
   return JSON.stringify({
     status: job.status,

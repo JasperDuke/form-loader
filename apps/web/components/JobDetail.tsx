@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { cancelJob, deleteJob, deleteJobFiles } from "@/lib/api";
+import { cancelJob, deleteJob, deleteJobFiles, deleteJobItem } from "@/lib/api";
 import {
   formatBytes,
   formatWhen,
@@ -19,6 +19,7 @@ import {
 } from "@/lib/types";
 import { DownloadButton } from "./DownloadButton";
 import { FilePreview } from "./FilePreview";
+import { SqlPreview } from "./SqlPreview";
 import { useAccount } from "./AuthGate";
 
 type Props = {
@@ -35,8 +36,10 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
   const servers = jobServers(job);
   const [tab, setTab] = useState(servers[0]?._id || "");
   const [preview, setPreview] = useState<FileRecord | null>(null);
+  const [sqlItem, setSqlItem] = useState<DispatchItem | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [deletingFiles, setDeletingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,6 +89,25 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
     }
   }
 
+  async function onDeleteItem(item: DispatchItem) {
+    const name = item.file?.originalName || item.files?.[0]?.originalName || "this record";
+    const detail = item.docId
+      ? ` This also deletes Doc_ID ${item.docId} from SQL Server.`
+      : " This record has no Doc_ID, so SQL Server will not be changed.";
+    if (!window.confirm(`Delete ${name} from history?${detail}`)) return;
+    setDeletingItemId(item._id);
+    setError(null);
+    try {
+      const next = await deleteJobItem(job._id, item._id);
+      if (next) onUpdated(next);
+      else onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed.");
+    } finally {
+      setDeletingItemId(null);
+    }
+  }
+
   async function onDelete() {
     if (!window.confirm("Delete this submission from history?")) return;
     setDeleting(true);
@@ -129,7 +151,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
               {canCancel ? (
                 <button
                   type="button"
-                  disabled={cancelling || deleting}
+                  disabled={cancelling || deleting || Boolean(deletingItemId)}
                   onClick={onCancel}
                   className="rounded-md border border-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] hover:bg-ink hover:text-paper disabled:opacity-50"
                 >
@@ -140,7 +162,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                   {!job.filesDeleted ? (
                     <button
                       type="button"
-                      disabled={deleting || deletingFiles}
+                      disabled={deleting || deletingFiles || Boolean(deletingItemId)}
                       onClick={onDeleteFiles}
                       className="rounded-md border border-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] hover:bg-ink hover:text-paper disabled:opacity-50"
                     >
@@ -149,7 +171,7 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                   ) : null}
                   <button
                     type="button"
-                    disabled={deleting || deletingFiles}
+                    disabled={deleting || deletingFiles || Boolean(deletingItemId)}
                     onClick={onDelete}
                     className="rounded-md border border-line px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-muted hover:border-ink hover:text-ink disabled:opacity-50"
                   >
@@ -268,7 +290,11 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
                   key={item._id}
                   item={item}
                   filesRemoved={Boolean(job.filesDeleted)}
+                  canDelete={canManage && jobComplete}
+                  deleting={deleting || deletingFiles || Boolean(deletingItemId)}
+                  onDelete={() => onDeleteItem(item)}
                   onPreview={(file) => setPreview(file)}
+                  onViewSql={() => setSqlItem(item)}
                 />
               ))}
             </ul>
@@ -279,6 +305,9 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
       {preview ? (
         <FilePreview file={preview} onClose={() => setPreview(null)} />
       ) : null}
+      {sqlItem ? (
+        <SqlPreview jobId={job._id} item={sqlItem} onClose={() => setSqlItem(null)} />
+      ) : null}
     </div>
   );
 }
@@ -286,11 +315,19 @@ export function JobDetail({ job, onBack, onUpdated, onDeleted }: Props) {
 function ItemRow({
   item,
   filesRemoved,
+  canDelete,
+  deleting,
+  onDelete,
   onPreview,
+  onViewSql,
 }: {
   item: DispatchItem;
   filesRemoved: boolean;
+  canDelete: boolean;
+  deleting: boolean;
+  onDelete: () => void;
   onPreview: (file: FileRecord) => void;
+  onViewSql: () => void;
 }) {
   const file = item.file || item.files?.[0];
   const traceUrl = temporalTraceUrl(item);
@@ -357,6 +394,59 @@ function ItemRow({
             </>
           ) : gone ? (
             <span className="text-xs text-muted">Removed</span>
+          ) : null}
+          {item.docId ? (
+            <button
+              type="button"
+              aria-label={`View SQL rows for ${file?.originalName || "this record"}`}
+              title="View SQL rows"
+              disabled={deleting}
+              onClick={onViewSql}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-line hover:text-ink disabled:opacity-50"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          ) : null}
+          {canDelete ? (
+            <button
+              type="button"
+              aria-label={`Delete ${file?.originalName || "this record"}`}
+              title="Delete record"
+              disabled={deleting}
+              onClick={onDelete}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-line hover:text-ink disabled:opacity-50"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 7h16" />
+                <path d="M9 7V4h6v3" />
+                <path d="M6 7l1 14h10l1-14" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+              </svg>
+            </button>
           ) : null}
         </div>
       </div>

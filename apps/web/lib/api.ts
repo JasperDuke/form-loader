@@ -1,5 +1,5 @@
 import { authHeaders, redirectToLogin } from "./auth";
-import { apiBase, type FileRecord, type JobRecord } from "./types";
+import { apiBase, type FileRecord, type JobRecord, type SqlPreview } from "./types";
 
 async function readError(response: Response) {
   if (response.status === 401) {
@@ -80,6 +80,24 @@ export async function deleteJob(id: string) {
     headers: authHeaders(),
   });
   if (!response.ok) throw new Error(await readError(response));
+}
+
+export async function fetchSqlPreview(jobId: string, itemId: string): Promise<SqlPreview> {
+  const response = await fetch(`${apiBase()}/api/jobs/${jobId}/items/${itemId}/sql`, {
+    headers: authHeaders(),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as SqlPreview;
+}
+
+export async function deleteJobItem(jobId: string, itemId: string): Promise<JobRecord | null> {
+  const response = await fetch(`${apiBase()}/api/jobs/${jobId}/items/${itemId}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  const body = (await response.json()) as { job: JobRecord | null };
+  return body.job;
 }
 
 export async function deleteJobFiles(id: string) {

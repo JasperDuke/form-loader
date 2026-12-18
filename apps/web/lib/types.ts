@@ -26,6 +26,21 @@ export type AppConfig = {
   pollWaitSeconds: number;
 };
 
+export type SqlCell = string | number | boolean | null;
+
+export type SqlTablePreview = {
+  table: string;
+  count: number;
+  columns: string[];
+  rows: SqlCell[][];
+};
+
+export type SqlPreview = {
+  docId: string;
+  total: number;
+  tables: SqlTablePreview[];
+};
+
 export type FileRecord = {
   _id: string;
   id?: string;

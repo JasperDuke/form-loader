@@ -2,7 +2,8 @@ import express from "express";
 import { loadPanel } from "./panels.js";
 import { FileModel } from "../models/File.js";
 import { JobModel } from "../models/Job.js";
-import { enqueueJob, withJobLock } from "../services/queue.js";
+import { deleteByDocId, previewByDocId } from "../services/mssql.js";
+import { enqueueJob, syncJobStatus, withJobLock } from "../services/queue.js";
 import { removeStoredFiles } from "../services/storage.js";
 import { emitJob, emitJobDeleted, JOB_POPULATE_PATHS } from "../services/live.js";
 import {
@@ -191,6 +192,94 @@ export function jobsRouter() {
     }
   });
 
+  router.get("/jobs/:id/items/:itemId/sql", async (req, res) => {
+    try {
+      const job = await JobModel.findById(req.params.id).select("servers batches");
+      if (!job) {
+        res.status(404).json({ error: "Job not found." });
+        return;
+      }
+      const item = findDispatchItem(job, req.params.itemId);
+      if (!item) {
+        res.status(404).json({ error: "Record not found." });
+        return;
+      }
+      const docId = String(item.docId || "").trim();
+      if (!docId) {
+        res.status(400).json({ error: "This record has no Doc_ID." });
+        return;
+      }
+      res.json(await previewByDocId(docId));
+    } catch (error) {
+      const status = Number(error.status);
+      res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: error.message || "Could not read SQL Server rows.",
+      });
+    }
+  });
+
+  router.delete("/jobs/:id/items/:itemId", async (req, res) => {
+    try {
+      const outcome = await withJobLock(req.params.id, async () => {
+        const job = await JobModel.findById(req.params.id);
+        if (!job) return { status: 404, error: "Job not found." };
+        if (!canManageJob(req.user, job)) {
+          return { status: 403, error: "You can only manage your own submissions." };
+        }
+        if (["queued", "sending", "waiting"].includes(job.status)) {
+          return {
+            status: 409,
+            error: "Cancel the active dispatch before deleting a record.",
+          };
+        }
+
+        const item = findDispatchItem(job, req.params.itemId);
+        if (!item) return { status: 404, error: "Record not found." };
+
+        const docId = String(item.docId || "").trim();
+        const fileId = fileIdOf(item);
+        if (docId) await deleteByDocId(docId);
+
+        pullMatchingItems(job, docId, fileId);
+        dropEmptyServers(job);
+
+        if (!jobHasItems(job)) {
+          await removeStoredFiles(job.files);
+          await FileModel.deleteMany({ _id: { $in: job.files } });
+          await JobModel.deleteOne({ _id: job._id });
+          await emitJobDeleted(job._id);
+          return { job: null };
+        }
+
+        if (fileId && !jobReferencesFile(job, fileId)) {
+          await removeStoredFiles([fileId]);
+          await FileModel.deleteOne({ _id: fileId });
+          job.files.pull(fileId);
+        }
+
+        syncJobStatus(job);
+        await job.save();
+        emitJob(job._id).catch(() => {});
+        return {
+          job: await JobModel.findById(job._id)
+            .select("-atenxionToken -servers.atenxionToken")
+            .populate(JOB_POPULATE_PATHS),
+        };
+      });
+
+      if (outcome.error) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      res.json({ job: outcome.job });
+    } catch (error) {
+      const status = Number(error.status);
+      res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: error.message || "Could not delete the record.",
+      });
+    }
+  });
+
   router.delete("/jobs/:id", async (req, res) => {
     const job = await JobModel.findById(req.params.id).select("status files ownerId");
     if (!job) {
@@ -267,4 +356,81 @@ export function jobsRouter() {
   });
 
   return router;
+}
+
+/**
+ * @param {{ file?: unknown, files?: unknown[] }} entry
+ * @returns {string}
+ */
+function fileIdOf(entry) {
+  if (entry?.file) return String(entry.file);
+  if (Array.isArray(entry?.files) && entry.files[0]) return String(entry.files[0]);
+  return "";
+}
+
+/**
+ * @param {{ servers?: { items: { id: (id: string) => unknown } }[], batches?: { _id: unknown }[] }} job
+ * @param {string} itemId
+ */
+function findDispatchItem(job, itemId) {
+  const id = String(itemId);
+  for (const server of job.servers || []) {
+    const item = server.items.id(id);
+    if (item) return item;
+  }
+  for (const batch of job.batches || []) {
+    if (String(batch._id) === id) return batch;
+  }
+  return null;
+}
+
+/**
+ * @param {{ docId?: string, file?: unknown, files?: unknown[] }} entry
+ * @param {string} docId
+ * @param {string} fileId
+ */
+function matchesRecord(entry, docId, fileId) {
+  const entryDocId = String(entry.docId || "");
+  const entryFileId = fileIdOf(entry);
+  if (docId && entryDocId === docId) return true;
+  if (!fileId || entryFileId !== fileId) return false;
+  return !entryDocId || !docId || entryDocId === docId;
+}
+
+/**
+ * @param {{ pull: (id: unknown) => void }} list
+ * @param {string} docId
+ * @param {string} fileId
+ */
+function pullMatches(list, docId, fileId) {
+  const ids = [];
+  for (const entry of list || []) {
+    if (matchesRecord(entry, docId, fileId)) ids.push(entry._id);
+  }
+  for (const id of ids) list.pull(id);
+}
+
+function pullMatchingItems(job, docId, fileId) {
+  for (const server of job.servers || []) pullMatches(server.items, docId, fileId);
+  pullMatches(job.batches, docId, fileId);
+}
+
+function dropEmptyServers(job) {
+  const empty = (job.servers || [])
+    .filter((server) => !server.items?.length)
+    .map((server) => server._id);
+  for (const id of empty) job.servers.pull(id);
+}
+
+function jobHasItems(job) {
+  if ((job.servers || []).some((server) => server.items?.length)) return true;
+  return Boolean(job.batches?.length);
+}
+
+function jobReferencesFile(job, fileId) {
+  const entries = [
+    ...(job.servers || []).flatMap((server) => server.items || []),
+    ...(job.batches || []),
+  ];
+  return entries.some((entry) => fileIdOf(entry) === fileId);
 }
